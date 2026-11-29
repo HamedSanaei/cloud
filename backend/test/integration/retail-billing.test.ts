@@ -113,7 +113,7 @@ describe.skipIf(!dbAvailable)('hourly billing and grandfathered daily boundaries
     }
     const provider = getProvider('hetzner')
     let usage = 999_999_999
-    let futureRateId: string | undefined
+    let futureRateId: typeof fxRates.$inferSelect.id | undefined
     const customer: CustomerProvider = {
       inspect: async id => ({ providerServerId: id, state: 'active', metadata: { serverType: 'traffic-fixture',
         location: 'FRA-01', includedTrafficBytes: 1_000_000_000, outgoingTrafficBytes: usage } }),
@@ -153,7 +153,7 @@ describe.skipIf(!dbAvailable)('hourly billing and grandfathered daily boundaries
       expect((await ctx.db.query.subscriptions.findFirst({ where: t => eq(t.id, monthly.subscription.id) }))?.priceRial).toBe(monthly.order.totalRial)
     } finally {
       registerProvider(provider)
-      if (futureRateId) await ctx.db.delete(fxRates).where(eq(fxRates.id, futureRateId))
+      if (futureRateId !== undefined) await ctx.db.delete(fxRates).where(eq(fxRates.id, futureRateId))
       await ctx.db.update(servers).set({ terminatedAt: new Date(), status: 'terminated' }).where(eq(servers.id, hourly.subscription.serverId!))
       await ctx.db.update(servers).set({ terminatedAt: new Date(), status: 'terminated' }).where(eq(servers.id, monthly.subscription.serverId!))
     }
