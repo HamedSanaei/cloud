@@ -38,6 +38,8 @@
   padding: 10px 16px; color: #334155;
 }
 .admin-nav-link:hover { background: #f7f9fd; }
+:root[data-theme='dark'] .admin-nav-link:not(.admin-nav-link--active) { color: #d8e4f5; }
+:root[data-theme='dark'] .admin-nav-link:not(.admin-nav-link--active):is(:hover, :focus-visible) { background: #20344d; }
 .admin-nav-link--active { background: var(--admin-soft); color: var(--admin-blue); font-weight: 700; }
 .admin-inbox-badge { margin-inline-start: auto; min-width: 1.5rem; padding: 1px 5px; border-radius: 999px;
   background: #1d4ed8; color: #fff; font-size: 12px; font-weight: 750; text-align: center; }
@@ -75,10 +77,22 @@
   border: 1px solid var(--admin-line); background: var(--admin-paper); border-radius: 14px;
   min-width: 0;
 }
-.admin-metric { min-height: 145px; padding: 22px; display: flex; flex-direction: column; gap: 8px; }
+.admin-metric { min-height: 145px; padding: clamp(12px, 2vw, 22px); display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 8px; }
 .admin-metric > span { color: var(--admin-subtle); font-size: 13px; }
 .admin-metric > strong { font-size: clamp(19px,2vw,27px); line-height: 1.6; font-weight: 800; }
-.admin-metric > small { margin-top: auto; color: var(--admin-blue); font-size: 11px; display: flex; gap: 5px; align-items: center; }
+.admin-metric > small { color: var(--admin-subtle); font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+.admin-finance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.admin-finance-grid .admin-field { padding: 12px 14px; border: 1px solid var(--admin-line); border-radius: 10px; }
+.admin-field-rows { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); margin-block: 0 12px; }
+.admin-field-rows .admin-field { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 12px; align-items: start; border-block-end: 1px solid var(--admin-line); padding-block: 10px; }
+.admin-field-rows .admin-field dt { margin: 0; font-size: 13px; line-height: 1.9; }
+.admin-field-rows .admin-field dd { min-width: 0; text-align: start; }
+.admin-activity-panel summary { font-weight: 700; cursor: pointer; }
+.admin-activity-panel > label { display: grid; margin-block: 10px; }
+.admin-activity-list li { overflow-wrap: anywhere; }
+.admin-activity-list a { text-decoration: underline; }
+.admin-table-scroll.admin-payment-table { display: block; }
+.admin-payment-table small { display: block; margin-block-start: 4px; color: var(--admin-subtle); }
 .admin-overview-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 22px; align-items: start; }
 .admin-panel { padding: 23px 20px 22px; }
 .admin-panel__heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin: 0 5px 25px; }
@@ -236,3 +250,25 @@
 .datacenter-admin-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 24px; }
 .admin-datacenters { font-size: 16px; line-height: 1.9; }
 .admin-datacenters .card { display: grid; gap: 16px; justify-items: start; }
+.admin-ticket-dialog { width: min(820px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; }
+.admin-ticket-dialog .modal__header { flex-shrink: 0; overflow-wrap: anywhere; }
+.admin-ticket-dialog .modal__body { min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.admin-ticket-meta { display: flex; gap: 4px 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.admin-ticket-meta a { text-decoration: underline; }
+.admin-ticket-thread { display: grid; min-height: 90px; position: relative; border-block: 1px solid var(--border); }
+.admin-ticket-messages { min-height: 0; max-height: min(44dvh, 460px); overflow-y: auto; overscroll-behavior: contain; padding: 12px 4px; }
+.admin-ticket-message { background: var(--surface-muted); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 0 0 10px 8%; overflow-wrap: anywhere; }
+.admin-ticket-message:last-child { margin-bottom: 0; }
+.admin-ticket-message--customer { background: var(--surface-raised); margin-inline: 8% 0; }
+.admin-ticket-message header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+.admin-ticket-message header strong { color: var(--ink); }
+.admin-ticket-message p { white-space: pre-wrap; line-height: 1.85; }
+.admin-ticket-jump { position: absolute; inset: auto auto 8px 8px; box-shadow: var(--shadow-lg); background: var(--surface-raised); }
+.admin-ticket-compose { display: grid; gap: 8px; }
+.admin-ticket-compose textarea { width: 100%; padding: 9px 12px; min-height: 78px; max-height: 28dvh; resize: vertical; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.admin-ticket-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .admin-ticket-dialog { max-height: calc(100dvh - 20px); }
+  .admin-ticket-dialog .modal__body { padding: 12px; }
+  .admin-ticket-message { margin-inline: 0; }
+}

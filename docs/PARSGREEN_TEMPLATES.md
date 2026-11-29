@@ -76,3 +76,8 @@ For OTP expiry, resend keeps the original attempt budget and expiry. After expir
 ### Online restore freshness
 
 The backup safety fingerprint covers all SMS preferences and outbox sending state, preventing rewind of a pending/accepted/unknown delivery. Its only SMS exclusion is a permanently terminal `newLogin` + `skipped_disabled` notice: authorizing recovery creates new sessions and these non-sendable session notices must not masquerade as financial changes. This matches the existing exclusion of transient session rows. `pg_dump` still archives every row; the SMS-outbox safety count excludes only those disabled login notices. The isolated recovery smoke test proves that a synthetic **accepted** login receipt still blocks restore, while ordinary re-authentication with login notifications disabled allows the existing restore/recovery protocol. No wallet/order/credential/approval freshness check is removed.
+## پایش اعتبار پیامک
+
+Worker اعتبار قابل استفاده را از [ProfileService / GetCredit](https://login.parsgreen.com/Api/ProfileService.asmx?op=GetCredit) به ریال می‌خواند. آستانه ۱۰۰٬۰۰۰ ریال است و اعتبار صفر یا خطای صریح کمبود اعتبار، هشدار فوری به هر دو مدیر ایجاد می‌کند. پاسخ نامعتبر یا قطع ارتباط به‌عنوان صفر ثبت نمی‌شود.
+
+`PARSGREEN_CREDIT_CHECK_SECONDS` پیش‌فرض ۳۰۰ ثانیه است. `PARSGREEN_CREDIT_REMINDER_SECONDS` پیش‌فرض ۳۶۰۰ ثانیه است و مقدار صفر یادآوری را خاموش می‌کند. هشدارها از SMTP سایت ارسال می‌شوند و وضعیت هر گیرنده مستقل ثبت می‌شود. پذیرش درخواست ارسال پیامک توسط پارس‌گرین همچنان فقط پذیرش در صف را نشان می‌دهد.

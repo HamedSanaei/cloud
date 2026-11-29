@@ -961,6 +961,29 @@ export const settings = pgTable('settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+export const customerActivity = pgTable('customer_activity', {
+  id: uuid('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  action: varchar('action', { length: 64 }).notNull(),
+  result: varchar('result', { length: 16 }).notNull(),
+  httpStatus: integer('http_status').notNull(),
+  referenceId: uuid('reference_id'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, t => [index('customer_activity_timeline_idx').on(t.userId, t.occurredAt, t.id)])
+
+export const smsCreditEmails = pgTable('sms_credit_emails', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipient: varchar('recipient', { length: 320 }).notNull(),
+  severity: varchar('severity', { length: 12 }).notNull(),
+  service: varchar('service', { length: 20 }).notNull(),
+  balanceRial: bigint('balance_rial', { mode: 'number' }),
+  status: varchar('status', { length: 32 }).notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [index('sms_credit_email_dispatch_idx').on(t.status, t.nextAttemptAt)])
+
 // Immutable versions: pending payments keep their original fingerprint.
 export const gatewayCredentials = pgTable('gateway_credentials', {
   id: uuid('id').primaryKey().defaultRandom(),

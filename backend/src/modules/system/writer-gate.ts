@@ -4,6 +4,8 @@ import { getConfig } from '../../config.js'
 import { AppError } from '../../lib/errors.js'
 import { access } from 'node:fs/promises'
 import path from 'node:path'
+import { sql } from 'drizzle-orm'
+import type { DbClient, DbOrTx } from '../../db/index.js'
 
 // Session-pinned locks use a SEPARATE bounded pool; holding all business-pool
 // slots before handlers run would deadlock. API, jobs and migrations cooperate.
@@ -28,6 +30,15 @@ export async function sharedWriter(pool: pg.Pool) {
 export async function exclusive(client: PoolClient, key: readonly number[]) {
   const result = await client.query('select pg_try_advisory_lock($1,$2) as acquired', [...key])
   if (!result.rows[0]?.acquired) throw new AppError(409, 'system_busy', 'عملیات دیگری، نویسندهٔ فعال یا Migration در حال اجراست؛ بعداً دوباره تلاش کنید.')
+}
+/** Best-effort writes made outside the original request's writer lease. */
+export async function writeWithAvailableGate<T>(db: DbClient, write: (tx: DbOrTx) => Promise<T>) {
+  if (await maintenanceActive()) return undefined
+  return db.transaction(async tx => {
+    const { rows: [row] } = await tx.execute<{ acquired: boolean }>(
+      sql`select pg_try_advisory_xact_lock_shared(${writerLock[0]}::int, ${writerLock[1]}::int) as acquired`)
+    if (row?.acquired) return write(tx)
+  })
 }
 const held = new WeakMap<FastifyRequest, () => void>()
 /** Release only after the WebSocket handler has consumed its one-use grant. */

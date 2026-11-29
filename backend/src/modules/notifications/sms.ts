@@ -52,7 +52,7 @@ export async function deliverAuthSms(db: DbOrTx, key: 'phoneLogin' | 'phoneVerif
     await assertAuthSmsEnabled(tx, key)
     const message = renderSms(key, { code })
     try {
-      const result = key === 'phoneLogin' ? await sendSmsOtp(phone, code, origin) : await sendParsGreenSms(phone, message)
+      const result = key === 'phoneLogin' ? await sendSmsOtp(phone, code, origin) : await sendParsGreenSms(phone, message, { service: 'otp' })
       await writeAudit(tx, { action: getConfig().AUTH_DELIVERY_MODE === 'log' ? 'sms.auth_development' : 'sms.auth_accepted', metadata: { key, recipient: maskMobile(phone), ...smsSegments(message) } })
       return { result }
     } catch (error) {

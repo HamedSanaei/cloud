@@ -32,6 +32,20 @@ function open(tab = 'overview') {
   return render(<MemoryRouter initialEntries={[`/servers/${detailServer.id}?tab=${tab}`]}><AuthProvider><ToastProvider><Routes><Route path="/servers/:id" element={<ServerDetailsPage />} /></Routes></ToastProvider></AuthProvider></MemoryRouter>)
 }
 describe('customer server management UI', () => {
+  it('explains the Rescue boot window before submission and links the armed state to operations', async () => {
+    detail.facts = { ...detail.facts!, rescueEnabled: false }
+    open('network')
+    fireEvent.click(await screen.findByRole('button', { name: 'فعال‌سازی حالت بازیابی' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/ظرف ۶۰ دقیقه.*جداگانه راه‌اندازی مجدد/)).toBeTruthy()
+    expect(requests.every(request => request.method === 'GET')).toBe(true)
+    fireEvent.click(dialog.getByRole('button', { name: 'بستن' }))
+    detail = { ...detail, facts: { ...detail.facts!, rescueEnabled: true } }
+    act(() => window.dispatchEvent(new Event('server-lifecycle-changed')))
+    expect(await screen.findByText(/آماده برای بوت بعدی در Rescue/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'تاریخچهٔ عملیات و راه‌اندازی مجدد' }))
+    expect(await screen.findByRole('heading', { name: 'تاریخچه عملیات' })).toBeTruthy()
+  })
   it('requires a fresh confirmation if protection changes while the dialog is open', async () => {
     const user = userEvent.setup()
     open('network')

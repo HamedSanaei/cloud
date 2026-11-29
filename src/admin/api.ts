@@ -136,6 +136,15 @@ export interface LegacyPowerEvidence { state: string; candidates: ServerActionEv
 const legacyPowerPath = (serverId: string, operationId: string) =>
   `/admin/console/servers/${encodeURIComponent(serverId)}/legacy-power/${encodeURIComponent(operationId)}`
 export interface ListFilters { page: number; search: string; status: string; limit?: number }
+export interface AdminTabaPayTransaction {
+  id: string; userId: string; firstName: string | null; lastName: string | null; email: string
+  amountRial: number; status: string; sandbox: boolean; providerReference: string | null; createdAt: string; updatedAt: string
+}
+export type ActivityResult = 'success' | 'accepted' | 'failed'
+export interface CustomerActivity {
+  id: string; action: string; result: ActivityResult; httpStatus: number; occurredAt: string; referenceId: string | null
+  operation: { kind: 'order' | 'payment' | 'server'; id: string; status: string } | null
+}
 export type AdminTicket = Ticket & { ownerId: string; ownerEmail: string; preview?: string }
 export type AdminTicketDetail = Omit<AdminTicket, 'replies'> & { createdAt: string; replies: Array<{ id: string; body: string; sender: string; createdAt: string; fromCustomer: boolean }> }
 const prefix = '/admin/console'
@@ -155,7 +164,7 @@ export const adminApi = {
   saveTicketEmailRecipients: async (emails: string[]) =>
     (await apiPatch<{ data: string[] }>(prefix + '/ticket-email-recipients', { emails })).data,
   tickets: (filter: ListFilters) => fetchData<Paged<AdminTicket>>('/tickets' + listQuery(filter)),
-  ticket: (id: string) => readDetail<AdminTicketDetail>('/tickets/' + encodeURIComponent(id)),
+  ticket: (id: string) => fetchData<AdminTicketDetail>('/tickets/' + encodeURIComponent(id)),
   actOnTicket: (id: string, input: { requestId: string; reply?: string; close?: true }) =>
     apiPost(prefix + '/tickets/' + encodeURIComponent(id) + '/action', input),
   createTicket: (input: { requestId: string; userId: string; department: string; title: string; body: string }) =>
@@ -163,8 +172,19 @@ export const adminApi = {
   providers: () => fetchData<Array<{ id: string; name: string; enabled: boolean; configured: boolean }>>('/providers'),
   setProviderSales: (id: string, enabled: boolean) => apiPatch(prefix + '/providers/' + encodeURIComponent(id), { enabled }),
   overview: () => fetchData<AdminOverview>('/overview'),
+  tabapay: (page: number, paymentId: string | null) => {
+    const query = new URLSearchParams({ page: String(page) })
+    if (paymentId) query.set('paymentId', paymentId)
+    return fetchData<Paged<AdminTabaPayTransaction>>('/finance/tabapay?' + query)
+  },
   users: (filter: ListFilters) => fetchData<Paged<AdminUser>>('/users' + listQuery(filter)),
   user: (id: string) => readDetail<AdminUserDetail>('/users/' + encodeURIComponent(id)),
+  userActivity: (id: string, result: ActivityResult | '', cursor: string | null) => {
+    const query = new URLSearchParams()
+    if (result) query.set('result', result)
+    if (cursor) query.set('cursor', cursor)
+    return fetchData<{ items: CustomerActivity[]; nextCursor: string | null }>('/users/' + encodeURIComponent(id) + '/activity?' + query)
+  },
   userAccountAction: (id: string, action: 'block' | 'delete_data', reason: string) =>
     apiPost(prefix + '/users/' + encodeURIComponent(id) + '/account-action', { action, confirm: id, reason }),
   userServers: (id: string, filter: ListFilters) => fetchData<Paged<AdminServer>>('/users/' + encodeURIComponent(id) + '/servers' + listQuery(filter)),

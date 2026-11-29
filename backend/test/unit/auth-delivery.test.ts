@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sendEmailOtp, sendParsGreenSms, sendSmsOtp } from '../../src/modules/auth/delivery.js'
 import { isDomainBoundLoginPattern } from '../../src/modules/auth/sms-autofill.js'
+import { setParsGreenCreditSignal } from '../../src/modules/notifications/parsgreen-credit-provider.js'
 
 const { warn, smsConfig } = vi.hoisted(() => ({ warn: vi.fn(), smsConfig: { frontend: 'https://login.example.test/login', pattern: '', primary: '9998883511', mode: 'live' as 'live' | 'log' } }))
 const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }))
@@ -46,6 +47,19 @@ it('skips sending to internal email addresses and surfaces SMTP failure', async 
 })
 
 describe('dedicated service line priority', () => {
+  it('signals both OTP and service-credit failures without returning a successful send', async () => {
+    const report = vi.fn()
+    setParsGreenCreditSignal(report)
+    try {
+      smsConfig.primary = 'fixture-sender'
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(
+        '<SendGroupSMSResult>-1</SendGroupSMSResult><success>0</success><retStr>اعتبار کافی موجود نیست</retStr>',
+      )))
+      await expect(sendSmsOtp('+989000000000', '034567')).rejects.toMatchObject({ code: 'provider_retryable_error' })
+      await expect(sendParsGreenSms('+989000000000', 'Fixture service notice')).rejects.toMatchObject({ code: 'provider_retryable_error' })
+      expect(report.mock.calls).toEqual([['otp'], ['notifications']])
+    } finally { setParsGreenCreditSignal(undefined) }
+  })
   it('sends arbitrary service SMS on the primary line and never contacts the legacy line on success', async () => {
     const request = vi.fn().mockResolvedValue(new Response(accepted))
     vi.stubGlobal('fetch', request)

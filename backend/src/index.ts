@@ -13,6 +13,7 @@ import { retryStartup, startupFailure, waitForStartupDependencies } from './lib/
 import { installOutboundClient, OutboundHttp } from './modules/outbound/client.js'
 import { readOutbound } from './modules/outbound/settings.js'
 import { listAdminRoles } from './modules/system/super-admin.js'
+import { installSmsCreditAlerts } from './modules/notifications/sms-credit.js'
 
 async function main() {
   loadConfig()
@@ -54,6 +55,7 @@ async function main() {
       }
     }, logger)
     app = await buildApp({ db: dbHandle.db, queues: queues!, logger, exposeDocs: config.NODE_ENV !== 'production' })
+    if (!isPlatformAuthority()) installSmsCreditAlerts(dbHandle.db, queues!)
     app.addHook('onClose', closeHandles)
     await app.ready()
     // Repeat dependency checks after app registration: never listen on stale readiness.

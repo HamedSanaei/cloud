@@ -10,6 +10,7 @@
  */
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
+import { activityReference } from '../users/activity.js'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { chargeRequests, walletPayments } from '../../db/schema.js'
 import type { AppContext } from '../../app.js'
@@ -117,7 +118,9 @@ export const registerFrontendCompatRoutes: FastifyPluginAsync<{ ctx: AppContext 
   app.post('/tickets', async (request) => {
     const user = requireUser(request)
     const input = parse(ticketSchema, request.body)
-    return { data: await createSupportTicket(db, user.id, input) }
+    const ticket = await createSupportTicket(db, user.id, input)
+    activityReference(request, ticket.id)
+    return { data: ticket }
   })
 
   // ---- Charge requests ------------------------------------------------------------

@@ -20,6 +20,7 @@ import { maskEmail, maskMobile, normalizeIranMobile, sendEmailOtp } from './deli
 import { beginGoogleOAuth, completeGoogleOAuth } from './google.js'
 import { createRecoveryCodes, createTotpSecret, decryptTotpSecret, encryptTotpSecret, buildOtpAuthUri, hashRecoveryCode, verifyTotp } from './totp.js'
 import { createSession, hashPassword, login, logout, registerUser, rotateSession, verifyMobileCredentials, verifyPrimaryCredentials } from './service.js'
+import { activitySubject } from '../users/activity.js'
 
 const password = z.string().min(8, 'رمز عبور باید حداقل ۸ کاراکتر باشد').max(200)
 const email = z.string().email('ایمیل نامعتبر است').transform((value) => value.trim().toLowerCase())
@@ -49,6 +50,7 @@ function meta(request: FastifyRequest): RequestMeta {
 }
 
 async function establishSession(ctx: AppContext, user: typeof users.$inferSelect, request: FastifyRequest, reply: FastifyReply) {
+  activitySubject(request, user)
   await ensureDefaultWallet(ctx.db, user.id)
   const session = await createSession(ctx.db, user.id, { ...meta(request), expectedEmail: user.email })
   reply.setCookie(AUTH_COOKIE, session.token, sessionCookieOptions())
@@ -94,6 +96,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     if (isProduction()) throw new BadRequestError('در محیط عملیاتی از مسیر ثبت‌نام تأییدشده استفاده کنید')
     const input = parse(registerSchema, request.body)
     const user = await registerUser(db, input)
+    activitySubject(request, user)
     await ensureDefaultWallet(db, user.id)
     await writeAudit(db, { actorId: user.id, action: 'user.registered', metadata: { email: user.email } })
     const session = await login(db, input, meta(request))
@@ -105,6 +108,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     if (isProduction()) throw new BadRequestError('در محیط عملیاتی از ورود چندمرحله‌ای استفاده کنید')
     const input = parse(loginSchema, request.body)
     const session = await login(db, input, meta(request))
+    activitySubject(request, session.user)
     reply.setCookie(AUTH_COOKIE, session.token, sessionCookieOptions())
     return { data: { user: publicUser(session.user), token: session.token } }
   })
@@ -121,16 +125,18 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
       const issued = await issueChallenge(tx, { kind: 'email_register', identifier: input.email, userId: user.id })
       await tx.update(users).set({ passwordHash, firstName: input.firstName ?? user.firstName,
         lastName: input.lastName ?? user.lastName, updatedAt: new Date() }).where(eq(users.id, user.id))
-      return issued
+      return { issued, user }
     })
-    const delivery = await sendEmailOtp(input.email, challenge.code, 'register')
-    await recordEmailDelivery(db, challenge.token)
-    return reply.status(202).send({ data: challengeResponse(challenge, 'email', maskEmail(input.email), delivery.developmentCode) })
+    activitySubject(request, challenge.user)
+    const delivery = await sendEmailOtp(input.email, challenge.issued.code, 'register')
+    await recordEmailDelivery(db, challenge.issued.token)
+    return reply.status(202).send({ data: challengeResponse(challenge.issued, 'email', maskEmail(input.email), delivery.developmentCode) })
   })
 
   app.post('/auth/login/start', { config: { rateLimit: authLimiter } }, async (request, reply) => {
     const input = parse(loginSchema, request.body)
     const user = await verifyPrimaryCredentials(db, input)
+    activitySubject(request, user)
     // Global policy: email + verified password grants one session, without a
     // second email OTP or TOTP challenge. Applies to admin and user roles.
     if (!getConfig().AUTH_LOGIN_SECOND_FACTOR_ENABLED) {
@@ -172,6 +178,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
       user = created
     }
     if (!user) throw new Error('failed to prepare phone registration')
+    activitySubject(request, user)
     const challenge = await issueChallenge(db, { kind: 'phone_register', identifier: normalized, userId: user.id })
     const delivery = await deliverAuthSms(db, 'phoneVerification', normalized, challenge.code)
     return reply.status(202).send({ data: challengeResponse(challenge, 'sms', maskMobile(normalized), delivery.developmentCode) })
@@ -192,6 +199,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
   app.post('/auth/phone/password', { config: { rateLimit: authLimiter } }, async (request, reply) => {
     const input = parse(phoneSchema.extend({ password: loginSchema.shape.password.max(200) }), request.body)
     const user = await verifyMobileCredentials(db, input.mobile, input.password)
+    activitySubject(request, user)
     if (user.twoFactorEnabled && user.totpSecretEncrypted) {
       const challenge = await issueChallenge(db, { kind: 'totp', identifier: user.email, userId: user.id, payload: { verifiedMobile: input.mobile } })
       return reply.status(202).send({ data: challengeResponse(challenge, 'totp', 'برنامه احراز هویت') })
@@ -201,8 +209,10 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
 
   app.post('/auth/challenge/verify', { config: { rateLimit: authLimiter } }, async (request, reply) => {
     const input = parse(verifySchema, request.body)
-    const { kind } = await findChallenge(db, input.token)
+    const { kind, userId } = await findChallenge(db, input.token)
     if (kind !== 'email_login' && kind !== 'email_register' && kind !== 'phone_login' && kind !== 'phone_register') throw new BadRequestError('نوع درخواست تأیید معتبر نیست')
+    const account = userId ? await db.query.users.findFirst({ where: t => eq(t.id, userId), columns: { id: true, role: true } }) : undefined
+    if (account) activitySubject(request, account, kind.endsWith('_register') ? 'register' : 'login')
     const challenge = await verifyChallengeCode(db, input.token, input.code, kind)
     if (!challenge.userId) throw new BadRequestError('حساب کاربری یافت نشد')
     if (challenge.kind === 'email_register') {
@@ -349,6 +359,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
   app.post('/auth/2fa/verify', { config: { rateLimit: authLimiter } }, async (request, reply) => {
     const input = parse(verifySchema, request.body)
     const { user, challenge, secret } = await activeTotpLogin(input.token)
+    activitySubject(request, user)
     if (!verifyTotp(decryptTotpSecret(secret), input.code)) {
       await recordChallengeFailure(db, challenge.id, challenge.attempts, challenge.maxAttempts)
     }
@@ -359,6 +370,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
   app.post('/auth/2fa/recovery', { config: { rateLimit: authLimiter } }, async (request, reply) => {
     const input = parse(z.object({ token: z.string().min(20), recoveryCode: z.string().min(8).max(30) }), request.body)
     const { challenge, user } = await activeTotpLogin(input.token)
+    activitySubject(request, user)
     const hash = hashRecoveryCode(input.recoveryCode)
     const codes = user.recoveryCodesHash ?? []
     if (!codes.includes(hash)) await recordChallengeFailure(db, challenge.id, challenge.attempts, challenge.maxAttempts)
@@ -413,6 +425,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
   app.get('/auth/google/callback', async (request, reply) => {
     const query = parse(z.object({ code: z.string().min(1), state: z.string().min(20) }), request.query)
     const result = await completeGoogleOAuth(db, query.code, query.state)
+    if (result.created) activitySubject(request, result.user, 'register')
     const session = await establishSession(ctx, result.user, request, reply)
     void session
     return reply.redirect(`${getConfig().FRONTEND_URL}/auth/callback?success=1&redirectTo=${encodeURIComponent(result.redirectTo)}`)
@@ -431,6 +444,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     if (!token) throw new BadRequestError('توکن احراز هویت ارسال نشده است')
     const result = await rotateSession(db, token)
     if (!result) throw new BadRequestError('نشست منقضی شده است — دوباره وارد شوید')
+    activitySubject(request, result.user)
     reply.setCookie(AUTH_COOKIE, result.token, sessionCookieOptions())
     return { data: { user: publicUser(result.user), token: result.token } }
   })

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { App } from '../src/App'
 import { AuthProvider } from '../src/auth/AuthContext'
 import { ToastProvider } from '../src/components/ui/Toast'
+import { customerTicketsChanged } from '../src/lib/tickets'
 // @ts-expect-error JS fixtures deliberately shared with the isolated preview server.
 import { fixture, offerId } from './fixtures.mjs'
 
@@ -14,6 +15,7 @@ beforeEach(() => {
   requests = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.replace(/^\/api/, '').split('?')[0]
+    if (path === '/customer-activity/page') return Response.json({ data: { ok: true } })
     requests.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : {}, key: (init?.headers as Record<string, string>)?.['idempotency-key'] })
     if (path === '/auth/operation-email/channels') return Response.json({ data: { email: 'f***@example.test', sms: null } })
     if (path === '/auth/operation-email/start') return Response.json({ data: { token: 'fixture-email-code', destination: 'f***@example.test', expiresIn: 300, resendAfter: 0 } })
@@ -86,6 +88,20 @@ describe('Penpot routes with canonical integration ENABLED', () => {
     expect(screen.queryByText('سفارش مالی')).toBeNull()
   })
 
+  it('shows the unread ticket total outside the ticket page and hides the badge at zero', async () => {
+    const fallback = globalThis.fetch
+    let unread = 2
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.endsWith('/tickets/summary')
+      ? Promise.resolve(Response.json({ data: { total: 4, open: 1, reviewing: 0, answered: 2, unread } }))
+      : fallback(url, init)))
+    open('/dashboard')
+    const nav = await screen.findByRole('navigation', { name: 'منوی اصلی' })
+    expect(await within(nav).findByLabelText('۲ تیکت خوانده‌نشده')).toBeTruthy()
+    unread = 0
+    act(() => window.dispatchEvent(new Event(customerTicketsChanged)))
+    await waitFor(() => expect(within(nav).queryByLabelText('۲ تیکت خوانده‌نشده')).toBeNull())
+  })
+
   it('manages delegated inventory by platform UUID and drops stale access after revocation', async () => {
     const original = globalThis.fetch
     const canonicalId = 'f07b9500-414e-4000-8000-000000000002'
@@ -93,7 +109,7 @@ describe('Penpot routes with canonical integration ENABLED', () => {
     let revoked = false
     const calls: Array<{ url: string; method: string }> = []
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-      calls.push({ url, method: init?.method ?? 'GET' })
+      if (!url.endsWith('/customer-activity/page')) calls.push({ url, method: init?.method ?? 'GET' })
       const json = (data: unknown) => Promise.resolve(new Response(JSON.stringify({ data }), { headers: { 'content-type': 'application/json' } }))
       if (url.endsWith('/servers')) return json([{ id: legacyId, platformServerId: canonicalId, name: 'leaseweb-test', status: 'active', datacenter: 'Leaseweb', cpu: '2', ram: '4 GB', disk: '40 GB', power: { canPowerOn: false, canPowerOff: false } }])
       if (url.endsWith(`/platform/servers/${canonicalId}`)) return revoked

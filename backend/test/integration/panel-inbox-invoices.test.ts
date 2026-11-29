@@ -33,7 +33,7 @@ describe.skipIf(!dbAvailable)('admin inbox, independent ticket delivery and cust
     return { id: user.id, email, headers: { authorization: 'Bearer ' + token } }
   }
 
-  it('groups by customer, tracks unread independently and only queues each configured recipient once', async () => {
+  it('groups by customer, counts unanswered tickets for every admin, and queues each configured recipient once', async () => {
     const [first, second, customer] = await Promise.all([account('super_admin'), account('admin'), account('user')])
     const inbox = '/api/admin/console/inbox', settings = '/api/admin/console/ticket-email-recipients'
     const count = async (headers: typeof first.headers) => {
@@ -61,11 +61,16 @@ describe.skipIf(!dbAvailable)('admin inbox, independent ticket delivery and cust
     expect(await count(first.headers)).toBe(initial + 2)
     const detail = { url: '/api/admin/console/tickets/' + one.id, headers: first.headers }
     expect((await app.inject(detail)).statusCode).toBe(200)
-    expect(await count(first.headers)).toBe(initial + 1)
+    expect(await count(first.headers)).toBe(initial + 2)
     expect(await count(second.headers)).toBe(initial + 2)
+    await staffTicketAction(ctx.db, first.id, one.id, { requestId: randomUUID(), reply: 'Support reply' })
+    expect(await count(first.headers)).toBe(initial + 1)
+    expect(await count(second.headers)).toBe(initial + 1)
     await replyAsCustomer(ctx.db, customer.id, one.id, { requestId: randomUUID(), body: 'New evidence' })
     await replyAsCustomer(ctx.db, customer.id, one.id, { requestId: randomUUID(), body: 'Another message' })
     expect(await count(first.headers)).toBe(initial + 2)
+    await staffTicketAction(ctx.db, first.id, two.id, { requestId: randomUUID(), close: true })
+    expect(await count(first.headers)).toBe(initial + 1)
 
     const send = vi.fn(async () => 'accepted' as const)
     await dispatchTicketCreatedEmails(ctx.db, send)
@@ -85,7 +90,7 @@ describe.skipIf(!dbAvailable)('admin inbox, independent ticket delivery and cust
       const ticket = await createSupportTicket(ctx.db, customer.id, { title: 'Retry', department: 'technical' })
       await staffTicketAction(ctx.db, staff.id, ticket.id, { requestId: randomUUID(), reply: 'Reply for test transport' })
       const where = and(eq(smsOutbox.key, 'ticketReplied'), eq(smsOutbox.userId, customer.id))
-      const sendMail = vi.fn(async () => 'accepted' as const)
+      const sendMail = vi.fn(async (_recipient: string) => 'accepted' as const)
       await dispatchTicketReplyEmails(ctx.db, sendMail)
       const sendSms = vi.fn(async () => ({})).mockRejectedValueOnce(new ProviderRetryableError('Confirmed zero accepted'))
       await dispatchSms(ctx.db, sendSms)
@@ -97,7 +102,7 @@ describe.skipIf(!dbAvailable)('admin inbox, independent ticket delivery and cust
       await dispatchTicketReplyEmails(ctx.db, sendMail)
       expect(await ctx.db.query.smsOutbox.findFirst({ where })).toMatchObject({ status: 'accepted', attempts: 2 })
       expect(sendSms).toHaveBeenCalledTimes(2)
-      expect(sendMail).toHaveBeenCalledTimes(1)
+      expect(sendMail.mock.calls.filter(([recipient]) => recipient === customer.email)).toHaveLength(1)
     } finally { runtime.mockRestore() }
   })
 

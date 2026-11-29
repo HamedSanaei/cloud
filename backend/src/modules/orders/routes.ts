@@ -6,6 +6,7 @@ import { requireUser } from '../../http/auth.js'
 import { cancelUnpaidOrder, createOrderFromQuote, getOrder, listOrders, payOrder } from './service.js'
 import { orderToDto } from '../../lib/dto.js'
 import { authorizeOperation, operationKey } from '../auth/operation-email.js'
+import { activityReference } from '../users/activity.js'
 
 const createOrderSchema = z.object({
   quoteId: z.string().uuid(),
@@ -42,6 +43,7 @@ export const registerOrderRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asyn
       await queues.addProvision(result.order.id)
     }
 
+    activityReference(request, result.order.id, result.order.status === 'paid')
     return reply.status(result.created ? 201 : 200).send({ data: orderToDto(result.order) })
   })
 
@@ -84,6 +86,7 @@ export const registerOrderRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asyn
     const authorize = await authorizeOperation(db, user, request.headers, { action: 'pay_order', key: idempotencyKey, payload: { orderId: id, ...input } })
     const order = await payOrder(db, { userId: user.id, orderId: id, walletId: input.walletId, idempotencyKey, authorize })
     await queues.addProvision(order.id)
+    activityReference(request, order.id, true)
     return { data: orderToDto(order) }
   })
 

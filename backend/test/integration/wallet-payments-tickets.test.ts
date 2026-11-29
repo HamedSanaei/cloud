@@ -1,10 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { buildApp } from '../../src/app.js'
 import * as config from '../../src/config.js'
-import { chargeRequests, orders, servers, ticketReplyEmails, users, walletTransactions } from '../../src/db/schema.js'
+import { chargeRequests, customerActivity, orders, servers, ticketReplyEmails, users, walletTransactions } from '../../src/db/schema.js'
 import { createSession, registerUser } from '../../src/modules/auth/service.js'
 import { ensureDefaultWallet } from '../../src/modules/wallets/service.js'
 import { dispatchTicketReplyEmails } from '../../src/modules/tickets/email.js'
@@ -48,8 +48,8 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
     const wallet = await ensureDefaultWallet(ctx.db, user.id)
     return { user, wallet, remoteAddress: `192.0.2.${sequence}`, headers: { authorization: `Bearer ${(await createSession(ctx.db, user.id, {})).token}` } }
   }
-  async function intent(a: Awaited<ReturnType<typeof account>>, key = randomUUID()) {
-    const response = await app.inject({ method: 'POST', url: '/api/wallets/recharges', remoteAddress: a.remoteAddress, headers: { ...a.headers, 'idempotency-key': key }, payload: { amountToman: 20000 } })
+  async function intent(a: Awaited<ReturnType<typeof account>>, key = randomUUID(), amountToman = 20000) {
+    const response = await app.inject({ method: 'POST', url: '/api/wallets/recharges', remoteAddress: a.remoteAddress, headers: { ...a.headers, 'idempotency-key': key }, payload: { amountToman } })
     expect(response.statusCode).toBe(200)
     return response.json().data as { id: string; status: string; paymentUrl: string | null }
   }
@@ -62,6 +62,70 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
       expect(response.statusCode).toBe(409)
     }
     expect((await app.inject({ url: '/api/wallets', headers: a.headers })).json().data).toEqual([expect.objectContaining({ id: a.wallet.id })])
+  })
+  it('lists persisted TabaPay results for the financial admin without duplicating callbacks or listing offline charges', async () => {
+    const a = await account(), b = await account(), admin = await account(true)
+    const one = await intent(a), two = await intent(b, randomUUID(), 31000)
+    await ctx.db.insert(chargeRequests).values({ userId: a.user.id, number: 'OFFLINE-TRANSACTION', amountRial: 999000, status: 'approved' })
+    const token = one.paymentUrl!.split('/').pop()
+    for (let i = 0; i < 2; i++) expect((await app.inject('/api/v1/payments/tabapay/callback?token=' + token)).statusCode).toBe(302)
+    const url = '/api/admin/console/finance/tabapay'
+    expect((await app.inject({ url, headers: a.headers })).statusCode).toBe(403)
+    expect((await app.inject({ url, headers: admin.headers })).statusCode).toBe(403)
+    await ctx.db.update(users).set({ role: 'super_admin' }).where(eq(users.id, admin.user.id))
+    const response = await app.inject({ url, headers: admin.headers })
+    expect(response.statusCode).toBe(200)
+    const relevant = response.json().data.items.filter((row: { id: string }) => [one.id, two.id].includes(row.id))
+    expect(relevant).toEqual([
+      expect.objectContaining({ id: two.id, userId: b.user.id, amountRial: 310000, status: 'pending', createdAt: expect.any(String) }),
+      expect.objectContaining({ id: one.id, userId: a.user.id, amountRial: 200000, status: 'succeeded', providerReference: expect.stringMatching(/^\d+$/) }),
+    ])
+    expect(response.body).not.toMatch(/OFFLINE-TRANSACTION|gatewayToken|merchantFingerprint/)
+  })
+
+  it('scopes activity to one customer, records request outcomes, and keeps distinct final evidence and stable cursors', async () => {
+    const owner = await account(), other = await account(), admin = await account(true)
+    const path = '/api/admin/console/users/' + owner.user.id + '/activity'
+    const attempt = (url: string, method: 'POST' | 'PATCH', payload: object, headers = owner.headers) =>
+      app.inject({ url, method, payload, headers })
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: owner.user.email, password: 'Fixture-only-123!' } })
+    expect(login.statusCode).toBe(200)
+    const observed = await attempt('/api/customer-activity/page', 'POST', { page: 'wallet' })
+    expect(observed.statusCode).toBe(200)
+    const rejected = await attempt('/api/users/me?otp=fixture-url-secret', 'PATCH', { firstName: { secret: 'fixture-body-secret' } })
+    expect(rejected.statusCode).toBe(422)
+    const created = await attempt('/api/tickets', 'POST', { department: 'technical', title: 'Timeline fixture', description: 'fixture-ticket-secret' })
+    expect(created.statusCode).toBe(200)
+    const payment = await intent(owner)
+    await attempt('/api/customer-activity/page', 'POST', { page: 'servers' }, other.headers)
+    await ctx.db.update(customerActivity).set({ occurredAt: new Date('2026-01-01T00:00:00.123Z') })
+      .where(inArray(customerActivity.id, [String(observed.headers['x-request-id']), String(rejected.headers['x-request-id'])]))
+
+    expect((await app.inject({ url: path, headers: owner.headers })).statusCode).toBe(403)
+    const read = (url: string) => app.inject({ url, headers: admin.headers })
+    const complete = await read(path)
+    expect(complete.statusCode).toBe(200)
+    expect(complete.headers['cache-control']).toBe('private, no-store')
+    expect(complete.json().data.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'login', result: 'success' }),
+      expect.objectContaining({ action: 'profile_update', result: 'failed', httpStatus: 422, referenceId: null }),
+      expect.objectContaining({ action: 'ticket_create', result: 'success', referenceId: created.json().data.id }),
+      expect.objectContaining({ action: 'payment_create', result: 'accepted', operation: { kind: 'payment', id: payment.id, status: 'pending' } }),
+    ]))
+    expect(complete.body).not.toMatch(/fixture-(ticket|url|body)-secret|Fixture-only-123!|page.servers/)
+    const failed = await read(path + '?result=failed')
+    expect(failed.json().data.items).toHaveLength(1)
+    const all = complete.json().data.items.map((event: { id: string }) => event.id)
+    const scanned: string[] = []
+    let cursor: string | null = null
+    do {
+      const response = await read(path + '?limit=1' + (cursor ? '&cursor=' + cursor : ''))
+      expect(response.statusCode).toBe(200)
+      scanned.push(response.json().data.items[0].id)
+      cursor = response.json().data.nextCursor
+    } while (cursor && scanned.length <= all.length)
+    expect(scanned).toEqual(all)
+    expect((await read('/api/admin/console/users/' + other.user.id + '/activity?cursor=' + all[0])).statusCode).toBe(404)
   })
 
   it('persists a single intent on concurrent retry and never credits on creation', async () => {
@@ -167,6 +231,33 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
     const [order] = await ctx.db.insert(orders).values({ ...details, orderNumber: randomUUID(), totalRial: 1000 }).returning()
     return (await ctx.db.insert(servers).values({ ...details, orderId: order!.id, status: 'active', vcpu: 2, memoryMb: 2048, diskGb: 20, ipv4: '192.0.2.10' }).returning())[0]!
   }
+  it('announces staff-created conversations once and counts unread conversations for only their owner', async () => {
+    const owner = await account(), stranger = await account(), admin = await account(true)
+    const post = (url: string, actor: typeof owner, payload: object) => app.inject({ method: 'POST', url, headers: actor.headers, payload })
+    const get = (url: string, actor: typeof owner) => app.inject({ url, headers: actor.headers })
+    const create = { requestId: randomUUID(), userId: owner.user.id, title: 'پیگیری سرویس', body: 'پیام نخست پشتیبانی', department: 'technical' }
+    const second = { ...create, requestId: randomUUID() }, url = '/api/admin/console/tickets'
+    await post(url, admin, create)
+    await post(url, admin, create)
+    await post(url, admin, second)
+    const bell = (await get('/api/notifications', owner)).json().data
+    expect(bell).toHaveLength(2)
+    expect(bell).toEqual(expect.arrayContaining([expect.objectContaining({ href: '/tickets?ticket=' + create.requestId, title: 'پیام جدید پشتیبانی' })]))
+    expect((await get('/api/notifications', stranger)).json().data).toEqual([])
+    const summary = async (actor: typeof owner) => (await get('/api/tickets/summary', actor)).json().data.unread
+    expect(await summary(owner)).toBe(2)
+    expect(await summary(stranger)).toBe(0)
+    await post(url + '/' + second.requestId + '/action', admin, { requestId: randomUUID(), reply: 'Another staff message' })
+    expect(await summary(owner)).toBe(2)
+    const path = '/api/tickets/' + second.requestId, detail = (await get(path, owner)).json().data
+    const read = { replyIds: detail.replies.map((reply: { id: string }) => reply.id) }
+    expect((await post(path + '/read', stranger, read)).statusCode).toBe(404)
+    expect((await post(path + '/read', owner, read)).statusCode).toBe(200)
+    expect(await summary(owner)).toBe(1)
+    const first = (await get('/api/tickets/' + create.requestId, owner)).json().data
+    await post('/api/tickets/' + create.requestId + '/read', owner, { replyIds: [first.replies[0].id] })
+    expect(await summary(owner)).toBe(0)
+  })
   it('keeps staff and customer messages in one authorized thread and queues the two channels once', async () => {
     const owner = await account(), stranger = await account(), admin = await account(true)
     await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, owner.user.id))

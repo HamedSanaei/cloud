@@ -50,7 +50,7 @@ export function AdminLayout() {
   }, [allowed, refreshInbox])
   const badge = (to: string) => {
     const count = inbox.data?.[to.slice('/admin/'.length) as keyof NonNullable<typeof inbox.data>] ?? 0
-    return count > 0 && <span className="admin-inbox-badge" aria-label={`${formatCount(count)} مورد جدید`}>{formatCount(count)}</span>
+    return count > 0 && <span className="admin-inbox-badge" aria-label={`${formatCount(count)} ${to === '/admin/tickets' ? 'تیکت منتظر پاسخ' : 'مورد جدید'}`}>{formatCount(count)}</span>
   }
 
   if (loading) return <div className="route-loader" role="status"><span /><p>در حال بررسی دسترسی مدیر…</p></div>

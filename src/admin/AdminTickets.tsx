@@ -1,11 +1,13 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { ArrowDown } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { adminApi } from './api'
+import { adminApi, adminInboxChanged, type AdminTicketDetail } from './api'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { Input, Select } from '../components/ui/FormControls'
 import { formatFaDateTime } from '../lib/format'
+import { isTicketWaiting, ticketStatusLabel } from '../lib/tickets'
 
 function requestKey(attempt: { current: { key: string; id: string } | null }, data: object) {
   const key = JSON.stringify(data)
@@ -29,6 +31,14 @@ export function AdminTickets() {
   const tickets = useApiQuery(() => adminApi.tickets({ page, status, search: '' }), [page, status])
   const detail = useApiQuery(() => selectedId ? adminApi.ticket(selectedId) : Promise.resolve(null), [selectedId])
   const current = detail.data?.id === selectedId ? detail.data : null
+  const refreshDetail = detail.refetch
+  useEffect(() => {
+    if (!selectedId) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') refreshDetail()
+    }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [selectedId, refreshDetail])
   const groups = new Map<string, NonNullable<typeof tickets.data>['items']>()
   for (const ticket of tickets.data?.items ?? []) {
     const key = ticket.ownerId || ticket.ownerEmail || ticket.id
@@ -44,6 +54,7 @@ export function AdminTickets() {
     try {
       await adminApi.actOnTicket(current.id, { ...input, requestId: requestKey(attempt, { id: current.id, ...input }) })
       setReply(''); attempt.current = null; tickets.refetch(); detail.refetch()
+      window.dispatchEvent(new Event(adminInboxChanged))
     } catch (e) { setError(e instanceof Error ? e.message : 'عملیات تیکت ثبت نشد.') }
     finally { lock.current = false; setBusy(false) }
   }
@@ -53,8 +64,9 @@ export function AdminTickets() {
     <Select label="وضعیت تیکت" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}><option value="">همه</option><option value="pending">در انتظار</option><option value="review">در حال بررسی</option><option value="answered">پاسخ داده شده</option><option value="closed">بسته شده</option></Select>
     {tickets.loading ? <p role="status">در حال دریافت…</p> : tickets.error ? <p role="alert">دریافت تیکت‌ها ناموفق بود.</p> : [...groups].map(([ownerId, group]) => <section className="card form-stack" key={ownerId}>
       <h2><bdi>{group[0].ownerEmail || ('حساب ' + ownerId.slice(0, 8))}</bdi></h2>
-      {group.map(ticket => <article className="info-box" key={ticket.id}>
+      {group.map(ticket => <article className={`info-box${isTicketWaiting(ticket.status) ? ' ticket-waiting-row' : ''}`} key={ticket.id}>
       <h3>{ticket.title}</h3>
+      <p>{isTicketWaiting(ticket.status) ? <span className="ticket-waiting-label">منتظر پاسخ پشتیبانی</span> : ticketStatusLabel(ticket.status)}</p>
       {ticket.preview && <p style={{ overflowWrap: 'anywhere' }}>{ticket.preview}</p>}
       <p>سرور مربوطه: {ticket.relatedServer?.name ?? 'بدون سرور مرتبط'}</p>
       <Button variant="secondary" onClick={() => { setSelected(ticket); setReply(''); setError('') }}>باز کردن تیکت</Button>
@@ -62,24 +74,26 @@ export function AdminTickets() {
     </section>)}
     {!tickets.loading && tickets.data?.total === 0 && <p>تیکتی یافت نشد.</p>}
     <div className="wizard-card__footer"><Button disabled={page <= 1} onClick={() => setPage(p => p - 1)}>قبلی</Button><Button disabled={!tickets.data || page >= tickets.data.pages} onClick={() => setPage(p => p + 1)}>بعدی</Button></div>
-    <Modal open={!!selectedId} title={current?.title || 'جزئیات تیکت'} onClose={() => { if (!busy) setSelected(null) }}>
-      {detail.loading && <p role="status">در حال دریافت گفتگو…</p>}
+    <Modal open={!!selectedId} className="admin-ticket-dialog" trapFocus title={current?.title || 'جزئیات تیکت'} onClose={() => { if (!busy) setSelected(null) }}>
+      {detail.loading && !current && <p role="status">در حال دریافت گفتگو…</p>}
       {detail.error && <><p role="alert">دریافت گفتگو ناموفق بود.</p><Button onClick={detail.refetch}>تلاش دوباره</Button></>}
-      {current && <div className="form-stack">
-        <section><h3>مشتری</h3><bdi>{current.ownerEmail}</bdi></section>
-        <section className="form-stack"><h3>گفتگو</h3>
-          {current.description && <TicketMessage title="پیام مشتری" sender={current.ownerEmail} date={current.createdAt} body={current.description} />}
-          {current.replies.map(message => <TicketMessage key={message.id} title={message.fromCustomer ? 'پیام مشتری' : 'پیام پشتیبانی'} sender={message.sender} date={message.createdAt} body={message.body} />)}
-        </section>
-        <section><h3>سرور مرتبط</h3><p>{current.relatedServer?.name ?? 'بدون سرور مرتبط'}</p>
+      {current && <>
+        <section className="admin-ticket-meta" aria-label="اطلاعات تیکت">
+          <p>مشتری <Link to={`/admin/users/${current.ownerId}`}><bdi>{current.ownerEmail || 'مشاهده پروفایل'}</bdi></Link></p>
+          <p>{current.serverId ? <Link to={`/admin/servers/${current.serverId}`}>{current.relatedServer?.name ?? 'مشاهده سرور مرتبط'}</Link> : current.relatedServer?.name ?? 'بدون سرور مرتبط'}</p>
           {current.relatedServer && <bdi>{current.relatedServer.id} · {current.relatedServer.ip}</bdi>}
-          {current.serverId && <p><Link to={`/admin/servers/${current.serverId}`}>مشاهده سرور در مدیریت</Link></p>}
         </section>
-        {current.status !== 'closed' ? <><label>پاسخ پشتیبانی<textarea value={reply} maxLength={10000} disabled={busy} onChange={e => setReply(e.target.value)} /></label>
-          <Button disabled={detail.loading || !!detail.error || busy || !reply.trim()} onClick={() => act()}>ثبت پاسخ و اطلاع‌رسانی</Button>
-          <Button variant="secondary" disabled={detail.loading || !!detail.error || busy} onClick={() => act(true)}>بستن تیکت</Button></> : <p>تیکت بسته است.</p>}
+        <TicketConversation key={current.id} ticket={current} />
+        {current.status !== 'closed' ? <div className="admin-ticket-compose">
+          <label htmlFor="admin-ticket-reply">پاسخ پشتیبانی</label>
+          <textarea id="admin-ticket-reply" value={reply} dir="auto" maxLength={10000} disabled={busy} onChange={e => setReply(e.target.value)} />
+          <div className="admin-ticket-actions">
+            <Button disabled={!!detail.error || busy || !reply.trim()} onClick={() => act()}>ثبت پاسخ و اطلاع‌رسانی</Button>
+            <Button variant="secondary" disabled={!!detail.error || busy} onClick={() => act(true)}>بستن تیکت</Button>
+          </div>
+        </div> : <p>تیکت بسته است.</p>}
         {error && <p role="alert">{error}</p>}
-      </div>}
+      </>}
     </Modal>
     {creating && <CreateTicket close={() => setCreating(false)} onCreated={ticket => {
       setCreating(false); setStatus(''); setPage(1); tickets.refetch(); setReply(''); setError(''); setSelected(ticket)
@@ -87,9 +101,39 @@ export function AdminTickets() {
   </div>
 }
 
-function TicketMessage({ title, sender, date, body }: { title: string; sender: string; date: string; body: string }) {
-  return <article className="info-box"><strong>{title}</strong><p><bdi>{sender}</bdi> · <time dateTime={date}>{formatFaDateTime(date)}</time></p>
-    <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{body}</p></article>
+function TicketConversation({ ticket }: { ticket: AdminTicketDetail }) {
+  const messages = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  const [scrolledUp, setScrolledUp] = useState(false)
+  const latest = ticket.replies.at(-1)?.id
+  useLayoutEffect(() => {
+    const list = messages.current
+    if (list && atEnd.current) list.scrollTop = list.scrollHeight
+  }, [latest])
+
+  return <div className="admin-ticket-thread">
+    <div className="admin-ticket-messages" ref={messages} tabIndex={0} role="region" aria-label="گفت‌وگوی تیکت"
+      onScroll={({ currentTarget: list }) => {
+        atEnd.current = list.scrollHeight - list.clientHeight - list.scrollTop < 16
+        setScrolledUp(!atEnd.current)
+      }}>
+      {ticket.description && <TicketMessage customer sender={ticket.ownerEmail} date={ticket.createdAt} body={ticket.description} />}
+      {ticket.replies.map(message => <TicketMessage key={message.id} customer={message.fromCustomer} sender={message.sender} date={message.createdAt} body={message.body} />)}
+    </div>
+    {scrolledUp && <button type="button" className="admin-ticket-jump icon-button" aria-label="رفتن به آخرین پیام" onClick={() => {
+      const list = messages.current
+      if (!list) return
+      list.scrollTop = list.scrollHeight
+      list.focus({ preventScroll: true })
+    }}><ArrowDown size={20} /></button>}
+  </div>
+}
+
+function TicketMessage({ customer, sender, date, body }: { customer: boolean; sender: string; date: string; body: string }) {
+  return <article className={`admin-ticket-message${customer ? ' admin-ticket-message--customer' : ''}`}>
+    <header><strong>{customer ? 'پیام مشتری' : 'پیام پشتیبانی'}</strong><bdi>{sender}</bdi><time dateTime={date}>{formatFaDateTime(date)}</time></header>
+    <p dir="auto">{body}</p>
+  </article>
 }
 
 function CreateTicket({ close, onCreated }: { close: () => void; onCreated: (ticket: { id: string; title: string }) => void }) {

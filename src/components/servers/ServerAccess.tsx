@@ -116,14 +116,15 @@ export function ServerCredentialList({ server, reveal, rescueOnly = false }: { s
   const operations = server.credentials.filter(secret => !secret.claimedAt && !secret.acknowledgedAt && secret.operationId)
     .flatMap(secret => {
       const operation = server.operations.find(op => op.id === secret.operationId && op.status === 'confirmed')
-      return operation && (!rescueOnly || operation.action === 'enable_rescue') ? [operation] : []
+      return operation && (!rescueOnly || operation.action === 'enable_rescue') ? [{ operation, expiresAt: secret.expiresAt }] : []
     })
   if (!operations.length) return null
-  return <div className="server-credential-list"><h3>{rescueOnly ? 'رمز یک‌بارمصرف Rescue' : 'رمزهای یک‌بارمصرف عملیات'}</h3>{operations.map(operation => {
+  return <div className="server-credential-list"><h3>{rescueOnly ? 'رمز یک‌بارمصرف Rescue' : 'رمزهای یک‌بارمصرف عملیات'}</h3>{operations.map(({ operation, expiresAt }) => {
     const label = operation.action === 'enable_rescue' ? 'دریافت امن رمز Rescue' : `دریافت امن رمز — ${actionLabels[operation.action]}`
     const time = formatFaDateTime(operation.createdAt)
     return <article key={operation.id}><strong>{actionLabels[operation.action]}</strong>
       <p>زمان درخواست: <time dateTime={operation.createdAt}>{time}</time></p><small>شناسهٔ عملیات: <bdi dir="ltr">{operation.id}</bdi></small>
+      {expiresAt && <p>مهلت دریافت: <time dateTime={expiresAt}>{formatFaDateTime(expiresAt)}</time></p>}
       <Button variant="secondary" aria-label={`${label} — ${time} — ${operation.id}`} onClick={() => reveal(operation.id)}>{label}</Button>
     </article>
   })}</div>

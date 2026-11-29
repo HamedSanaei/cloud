@@ -37,7 +37,7 @@ export interface ServerDetail extends Server {
   consoleBlock?: ServerAccessBlock | 'browser_session_required' | null
   primaryIpv4?: PrimaryIpv4Quote
   initialPasswordOperationId?: string
-  operations: ServerOperation[]; credentials: Array<{ operationId: string | null; claimedAt: string | null; acknowledgedAt: string | null }>
+  operations: ServerOperation[]; credentials: Array<{ operationId: string | null; claimedAt: string | null; acknowledgedAt: string | null; expiresAt?: string }>
 }
 export interface ResizeOption { type: string; architecture: string; storageType: string; vcpu: number; memoryMb: number; diskGb: number; available: boolean; offerId: string }
 export interface ResizePreview { quoteId: string; serverType: string; upgradeDisk: boolean; currentDiskGb: number; resultingDiskGb: number; powerAfterResize: 'may_start'; priceRial: number; currentPriceRial: number; period: string; effectiveAt: string; expiresAt: string; immediateChargeRial: number }

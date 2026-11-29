@@ -138,6 +138,9 @@
 .server-detail-tabs { display: flex; gap: 4px; overflow-x: auto; background: var(--surface, #fff); border: 1px solid #d9e2ec; border-radius: 14px; padding: 0 18px; }
 .server-detail-tabs button { font: inherit; flex: 1 0 auto; background: none; border: 0; padding: 18px 14px; color: #64748b; border-bottom: 3px solid transparent; cursor: pointer; font-size: 14px; }
 .server-detail-tabs button[aria-current] { color: #2869e8; border-color: #2869e8; font-weight: 700; }
+:root[data-theme='dark'] .server-detail-tabs { background: #182638; border-color: #364a64; }
+:root[data-theme='dark'] .server-detail-tabs button { color: #cad9ec; }
+:root[data-theme='dark'] .server-detail-tabs button[aria-current] { color: #b2d3ff; border-bottom-color: #83b6ff; }
 .server-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .server-detail-columns, .server-chart-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: stretch; }
 .server-facts { margin: 0; }

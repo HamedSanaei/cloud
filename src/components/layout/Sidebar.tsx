@@ -1,22 +1,40 @@
 import { isActiveAdmin } from '../../../backend/src/contracts/account-role'
 import { Home, LogOut, Settings, X } from 'lucide-react'
 import { useCallback, useEffect, useRef } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { accountLinks, navGroups, settingsLinks } from '../../data/navigation'
 import { useToast } from '../ui/Toast'
 import { useAuth } from '../../auth/AuthContext'
 import { useApiQuery } from '../../hooks/useApiQuery'
 import { getIntegrationStatus } from '../../lib/platformClient'
-import { getInfrastructureCapabilities } from '../../lib/endpoints'
+import { getInfrastructureCapabilities, getTicketSummary } from '../../lib/endpoints'
+import { customerTicketsChanged } from '../../lib/tickets'
+import { formatCount } from '../../lib/format'
 import { BRAND_NAME, BrandMark } from '../Brand'
 import { LogoutButton } from '../ui/LogoutButton'
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { showToast } = useToast()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const { logout: endSession, user } = useAuth()
   const integration = useApiQuery(getIntegrationStatus)
   const capabilities = useApiQuery(getInfrastructureCapabilities)
+  const { data: ticketSummary, refetch: refreshTickets } = useApiQuery(() =>
+    user ? getTicketSummary().then(summary => ({ userId: user.id, unread: summary.unread })) : Promise.resolve(null), [user?.id, pathname])
+  const unreadTickets = ticketSummary?.userId === user?.id ? ticketSummary?.unread ?? 0 : 0
+  useEffect(() => {
+    if (!user?.id) return
+    const refresh = () => { if (document.visibilityState !== 'hidden') refreshTickets() }
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener(customerTicketsChanged, refresh)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener(customerTicketsChanged, refresh)
+    }
+  }, [user?.id, refreshTickets])
   const { trafficPackages, domains } = capabilities.data ?? {}
   const planned: Record<string, boolean | undefined> = {
     '/traffic-packages': trafficPackages && !trafficPackages.enabled && trafficPackages.planned,
@@ -76,6 +94,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 >
                   <Icon size={19} strokeWidth={1.8} />
                   <span>{label}</span>
+                  {path === '/tickets' && unreadTickets > 0 &&
+                    <small className="sidebar-ticket-count" aria-label={`${formatCount(unreadTickets)} تیکت خوانده‌نشده`}>{formatCount(unreadTickets)}</small>}
                   {planned[path] && <small className="infrastructure-planned">به‌زودی</small>}
                 </NavLink>
               ))}

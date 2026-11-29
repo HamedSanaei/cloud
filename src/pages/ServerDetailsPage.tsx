@@ -198,7 +198,7 @@ export function ServerDetailsPage() {
       <Button aria-current={tab === 'network' ? 'page' : undefined} variant={tab === 'network' ? 'primary' : 'secondary'} onClick={() => setSearch({ tab: 'network' })}>شبکه، حفاظت و بازیابی</Button>
     </nav></Card>}
     {(tab === 'storage' || tab === 'advanced') && <ServerStorage server={server} />}
-    {tab === 'network' && <><ServerNetwork server={server} disabled={disabled} ask={ask} reveal={setSecretOperation} />
+    {tab === 'network' && <><ServerNetwork server={server} disabled={disabled || !!detail.error} ask={ask} reveal={setSecretOperation} openOperations={() => setSearch({ tab: 'operations' })} />
       <Card><h2>تعویض IPv4 اصلی</h2>{server.primaryIpv4 ? <>
         {server.provider === 'hetzner' && <><PrimaryIpv4Summary quote={server.primaryIpv4} unavailableReason={addressUnavailable} /><PrimaryIpv4Warning /></>}
         {server.primaryIpv4.reason && <p>{server.primaryIpv4.reason}</p>}
@@ -228,6 +228,8 @@ export function ServerDetailsPage() {
       {request.action === 'replace_primary_ipv4' && <><PrimaryIpv4Summary quote={request.quote} unavailableReason={addressUnavailable} /><PrimaryIpv4Warning /></>}
       {request.action === 'resize' && request.resizePreview && <ResizeEffects preview={request.resizePreview} />}
       {request.action === 'rebuild' && request.imageLabel && <p>سیستم‌عامل مقصد <bdi>{request.imageLabel}</bdi></p>}
+      {request.action === 'enable_rescue' && <p className="server-notice">Hetzner بوت بعدی را برای Rescue آماده می‌کند. برای ورود به محیط بازیابی، ظرف ۶۰ دقیقه از بخش عملیات، سرور را جداگانه راه‌اندازی مجدد کنید. سرویس‌های سرور در زمان راه‌اندازی مجدد در دسترس نخواهند بود.</p>}
+      {request.action === 'disable_rescue' && <p className="server-notice">این درخواست تنظیم Rescue برای بوت بعدی را لغو می‌کند. اگر سرور اکنون در محیط Rescue است، برای بازگشت به سیستم‌عامل روی دیسک باید جداگانه راه‌اندازی مجدد شود.</p>}
     </DestructiveConfirmation>}
     {emailPending && (request?.action === 'reset_password' || request?.action === 'delete' && overview) &&
       <OperationEmail intent={{ action: request.action, key: key.current, payload: { serverId: server.id, hostname: server.name } }}
@@ -333,15 +335,21 @@ function ResizeForm({ server, disabled, ask }: { server: ServerDetail; disabled:
 function ServerStorage({ server }: { server: ServerDetail }) {
   return <div className="server-detail-columns"><Card><h2>پشتیبان‌گیری</h2><h3>تصویر لحظه‌ای سرور (Snapshot)</h3><p>تصویری از دیسک در یک لحظه برای بازیابی بعدی. ساخت و بازیابی در این پنل در دسترس نیست.</p><h3>نسخهٔ پشتیبان (Backup)</h3><p>زمان پشتیبان‌گیری دوره‌ای ارائه‌دهنده: {server.facts?.backupWindow || 'گزارش نشده'}</p></Card><Card><h2>دیسک جانبی (Volume)</h2><p>فضای ذخیره‌سازی جداگانه. فهرست دیسک‌های متصل به این سرور را می‌بینید.</p>{server.facts ? server.facts.volumes.length ? server.facts.volumes.map(id => <p key={id}>شناسهٔ دیسک <bdi>{id}</bdi></p>) : <p>دیسک جانبی متصل گزارش نشده است.</p> : <p>{missing}</p>}<p>منابع مستقل ممکن است پس از حذف سرور باقی بمانند.</p></Card></div>
 }
-function ServerNetwork({ server, disabled, ask, reveal }: { server: ServerDetail; disabled: boolean; ask: (action: ManagementAction, input?: Record<string, unknown>) => void; reveal: (id: string) => void }) {
+function ServerNetwork({ server, disabled, ask, reveal, openOperations }: { server: ServerDetail; disabled: boolean; ask: (action: ManagementAction, input?: Record<string, unknown>) => void; reveal: (id: string) => void; openOperations: () => void }) {
   const f = server.facts
   const addressUnavailable = serverAddressUnavailable(server)
   return <div className="server-detail-columns"><Card><h2>شبکه و آدرس‌ها</h2><dl className="server-ip-list"><div><dt>IPv4</dt><dd><CopyableIp value={f?.ipv4 ?? server.ip} unavailableReason={addressUnavailable} /></dd></div><div><dt>IPv6</dt><dd><CopyableIp value={f?.ipv6 ?? server.ipv6} unavailableReason={addressUnavailable} /></dd></div>
     {!addressUnavailable && f?.privateNetworks.map(network => <div key={network.id}><dt>شبکهٔ خصوصی {network.id}</dt><dd><CopyableIp value={network.ip} /></dd></div>)}</dl>
     <dl className="server-facts"><div><dt>شناسه‌های Floating IP</dt><dd>{f ? f.floatingIps.join('، ') || 'گزارش نشده' : missing}</dd></div></dl><p className="server-muted">تغییر شبکه و منابع مشترک پروژه بدون اثبات مالکیت اختصاصی مجاز نیست.</p></Card>
-    <Card><h2>دیوارهٔ آتش، بازیابی و حفاظت</h2><p>حالت بازیابی (Rescue) برای عیب‌یابی وقتی سیستم‌عامل اصلی بالا نمی‌آید.</p>{f?.firewalls.map(firewall => <p key={firewall.id}>Firewall ID: {firewall.id} · {firewall.status}</p>)}<p>وضعیت بازیابی: {f?.rescueEnabled == null ? missing : f.rescueEnabled ? 'فعال' : 'غیرفعال'}</p>
+    <Card><h2>دیوارهٔ آتش، بازیابی و حفاظت</h2><p>حالت بازیابی (Rescue) برای عیب‌یابی وقتی سیستم‌عامل اصلی بالا نمی‌آید.</p>{f?.firewalls.map(firewall => <p key={firewall.id}>Firewall ID: {firewall.id} · {firewall.status}</p>)}<p>وضعیت تنظیم بازیابی: {f?.rescueEnabled == null ? missing : f.rescueEnabled ? 'آماده برای بوت بعدی در Rescue' : 'برای بوت بعدی فعال نیست'}</p>
+      {f?.rescueEnabled && <p>برای بوت در Rescue طی ۶۰ دقیقه از فعال‌سازی، سرور را از بخش عملیات راه‌اندازی مجدد کنید. بوت واقعی را پس از راه‌اندازی با اتصال به محیط بازیابی بررسی کنید.</p>}
       <div className="server-inline-actions"><Button variant="secondary" disabled={disabled || f?.rescueEnabled == null} onClick={() => ask(f?.rescueEnabled ? 'disable_rescue' : 'enable_rescue')}>{f?.rescueEnabled ? 'غیرفعال‌سازی حالت بازیابی' : 'فعال‌سازی حالت بازیابی'}</Button><Button variant="secondary" disabled={disabled || !f?.isoId} onClick={() => ask('detach_iso')}>قطع ISO متصل</Button></div>
-      <ServerCredentialList server={server} reveal={reveal} rescueOnly /><p>انتخاب و اتصال ISO جدید در این پروژه فعال نیست.</p>
+      <Button variant="secondary" onClick={openOperations}>تاریخچهٔ عملیات و راه‌اندازی مجدد</Button>
+      {server.operations.find(operation => operation.action === 'enable_rescue' || operation.action === 'disable_rescue') && <>
+        <p>پس از تأیید فعال‌سازی، رمز در همان نشست درخواست‌کننده فقط یک بار و تا مهلت نمایش‌داده‌شده قابل دریافت است. پنجرهٔ دریافت رمز حدود ۵ دقیقه است و با مهلت ۶۰ دقیقه‌ای بوت تفاوت دارد.</p>
+        <ServerCredentialList server={server} reveal={reveal} rescueOnly />
+      </>}
+      <p>انتخاب و اتصال ISO جدید در این پروژه فعال نیست.</p>
       {f?.protection && <><p>حفاظت در برابر حذف: {f.protection.delete ? 'فعال' : 'غیرفعال'} · حفاظت در برابر نصب مجدد: {f.protection.rebuild ? 'فعال' : 'غیرفعال'}</p><div className="server-inline-actions"><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: !f.protection!.delete, rebuild: f.protection!.rebuild })}>تغییر حفاظت حذف</Button><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: f.protection!.delete, rebuild: !f.protection!.rebuild })}>تغییر حفاظت Rebuild</Button></div></>}
     </Card></div>
 }

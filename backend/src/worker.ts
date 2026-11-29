@@ -10,6 +10,7 @@ import { assertSiteAuthorityReady, isPlatformAuthority } from './modules/integra
 import { installOutboundClient, OutboundHttp } from './modules/outbound/client.js'
 import { readOutbound } from './modules/outbound/settings.js'
 import { euroRefreshIntervalMs, usdtRefreshIntervalMs } from './modules/pricing/market-fx.js'
+import { installSmsCreditAlerts } from './modules/notifications/sms-credit.js'
 
 async function main() {
   loadConfig()
@@ -76,6 +77,7 @@ async function main() {
       }
     }, logger)
     await waitForStartupDependencies(logger)
+    installSmsCreditAlerts(dbHandle.db, queues!)
     for (const worker of workerSet!.workers) {
       void worker.run().catch(async (error) => {
         logger.error({ event: 'worker_failed', ...startupFailure(error) }, 'worker stopped unexpectedly')
