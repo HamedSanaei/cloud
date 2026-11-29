@@ -13,6 +13,7 @@ describe('ParsGreen ProfileService SOAP', () => {
   })
   it('recognizes the normalized provider credit error only in SOAP diagnostic fields', () => {
     expect(isInsufficientParsGreenCredit('<retStr>اعتبار  كافي موجود نیست</retStr>')).toBe(true)
+    expect(isInsufficientParsGreenCredit('<m:retStr><m:string>اعتبار کافی موجود نیست</m:string></m:retStr>')).toBe(true)
     expect(isInsufficientParsGreenCredit('<soap:Fault><faultstring>Insufficient credit</faultstring></soap:Fault>')).toBe(true)
     expect(isInsufficientParsGreenCredit('<text>اعتبار کافی موجود نیست</text>')).toBe(false)
     expect(isInsufficientParsGreenCredit('<retStr>فرستنده نامعتبر است</retStr>')).toBe(false)

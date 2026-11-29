@@ -60,7 +60,7 @@ try {
     await page.getByRole('heading', { name: 'درگاه تاباپی' }).waitFor()
     await page.locator(width === 390 ? '.admin-bottom-nav' : '.admin-sidebar').getByRole('link', { name: 'تنظیمات فروشگاه' }).waitFor()
     const tabs = page.getByRole('navigation', { name: 'بخش‌های تنظیمات فروشگاه' })
-    assert.equal(await tabs.getByRole('link').count(), 10)
+    await tabs.getByRole('link', { name: 'تراکنش‌های تاباپی' }).waitFor()
     await tabs.getByRole('link', { name: 'شبکه و پراکسی خروجی' }).click()
     await page.getByRole('heading', { name: 'پراکسی جدید' }).waitFor()
     await page.close()

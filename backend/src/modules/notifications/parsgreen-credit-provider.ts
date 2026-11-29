@@ -13,8 +13,10 @@ function soapValue(body: string, tag: string) {
 }
 
 export function isInsufficientParsGreenCredit(body: string) {
-  return ['retStr', 'faultstring'].some(tag => {
-    const value = soapValue(body, tag)?.normalize('NFKC')
+  const diagnostics = body.match(/<(?:[\w.-]+:)?retStr(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?retStr>/i)?.[1]
+  const returnedErrors = diagnostics?.replace(/<\/?(?:[\w.-]+:)?string(?:\s[^>]*)?>/gi, ' ')
+  return [returnedErrors, soapValue(body, 'faultstring')].some(message => {
+    const value = message?.normalize('NFKC')
       .replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\p{M}/gu, '').replace(/[\s\u200c\u200d]+/g, ' ')
     return !!value && /اعتبار کافی (?:موجود نیست|وجود ندارد|نیست)|(?:^|\b)insufficient (?:sms )?credit\b/i.test(value)
   })
