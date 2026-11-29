@@ -47,6 +47,7 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
   const [phase, setPhase] = useState<Phase>('idle')
   const [expanded, setExpanded] = useState(false)
   const [notice, setNotice] = useState('')
+  const [pasteError, setPasteError] = useState('')
   const statusId = useId(), blockId = useId(), viewerId = useId(), keyboardId = useId()
   const consoleUrl = new URL(`${getApiBaseUrl()}/servers/${encodeURIComponent(serverId)}/console/`, location.origin)
   const reason = consoleUrl.origin !== location.origin ? 'cross_origin' : block
@@ -64,6 +65,7 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
     setPhase('idle')
     setExpanded(false)
     setNotice(message)
+    setPasteError('')
   }
 
   const connect = async () => {
@@ -94,6 +96,7 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
       const viewer = new Viewer(target.current, socket, { credentials: { password: grant.password } })
       let connected = false
       attempt.viewer = viewer
+      viewer.showDotCursor = true
       viewer.scaleViewport = true
       viewer.resizeSession = false
       const expiresIn = Date.parse(grant.expiresAt) - Date.now()
@@ -122,6 +125,30 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
     }
   }
 
+  const paste = (text: string, attempt: Attempt | null) => {
+    if (!attempt?.viewer || current.current !== attempt) return
+    // Reject control characters so pasted input cannot submit a shell command.
+    if (!text || text.length > 4096 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) {
+      setPasteError('فقط متن تک‌خطی و بدون کاراکتر کنترلی را می‌توان چسباند.')
+      return
+    }
+    setPasteError('')
+    attempt.viewer.focus()
+    // Ctrl/Meta may still be held when the browser delivers its paste event.
+    for (const [keysym, key] of [[0xffe3, 'ControlLeft'], [0xffe4, 'ControlRight'], [0xffeb, 'MetaLeft'], [0xffec, 'MetaRight']] as const) {
+      attempt.viewer.sendKey(keysym, key, false)
+    }
+    for (const char of text) {
+      const code = char.codePointAt(0)!
+      attempt.viewer.sendKey(code <= 0xff ? code : 0x01000000 + code)
+    }
+  }
+  const readClipboard = async () => {
+    const attempt = current.current
+    try { paste(await navigator.clipboard.readText(), attempt) }
+    catch { if (current.current === attempt) setPasteError('خواندن کلیپ‌بورد مجاز نیست. مجوز مرورگر یا میان‌بر چسباندن را بررسی کنید.') }
+  }
+
   const status = phase === 'requesting' ? 'در حال ساخت نشست موقت…'
     : phase === 'connecting' ? 'نشست موقت ایجاد شده و هنوز متصل نیست. می‌توانید منتظر اتصال بمانید یا نشست را پایان دهید.'
       : phase === 'connected' ? 'کنسول متصل است. نشست حداکثر پنج دقیقه اعتبار دارد.'
@@ -134,9 +161,19 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
     <p id={statusId} role="status">{status}</p>
     {phase === 'connected' && <div className="server-console-tools">
       <button ref={entry} type="button" className="button button--secondary button--sm" aria-controls={viewerId} aria-describedby={keyboardId} onClick={() => current.current?.viewer?.focus()}>ورود با صفحه‌کلید به کنسول</button>
+      <Button size="sm" variant="secondary" onClick={() => void readClipboard()}>چسباندن متن</Button>
     </div>}
+    {pasteError && <p role="alert">{pasteError}</p>}
     <div className="server-console-frame">
-    <div id={viewerId} className="server-console-viewer" ref={target} aria-label="نمایشگر امن کنسول سرور" onKeyDownCapture={event => {
+    <div id={viewerId} className="server-console-viewer" ref={target} aria-label="نمایشگر امن کنسول سرور" onPaste={event => {
+      if (phase !== 'connected') return
+      event.preventDefault()
+      paste(event.clipboardData.getData('text/plain'), current.current)
+    }} onKeyDownCapture={event => {
+      if (phase === 'connected' && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v') {
+        event.stopPropagation()
+        return
+      }
       if (event.key === 'Escape' && event.ctrlKey && event.altKey) {
         event.preventDefault(); event.stopPropagation()
         // Release modifiers already sent to the guest before moving focus out.

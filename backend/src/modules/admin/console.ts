@@ -1,3 +1,5 @@
+import { adminInboxCounts, markAdminInboxSeen } from './inbox.js'
+import { readTicketRecipients, saveTicketRecipients, ticketEmailRecipients } from '../tickets/admin-email.js'
 import { isSuperAdmin } from '../../contracts/account-role.js'
 import { createStaffTicket, staffTicketAction } from '../tickets/service.js'
 /**
@@ -94,6 +96,20 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
     requireAdmin(request)
     ensureSiteAuthority()
   })
+  app.get('/inbox', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return { data: await adminInboxCounts(ctx.db, requireAdmin(request).id) }
+  })
+  app.get('/ticket-email-recipients', async (request, reply) => {
+    requireSuperAdmin(request)
+    reply.header('Cache-Control', 'private, no-store')
+    return { data: await readTicketRecipients(ctx.db) }
+  })
+  app.patch('/ticket-email-recipients', async request => {
+    const admin = requireSuperAdmin(request)
+    const { emails } = parse(z.object({ emails: ticketEmailRecipients }).strict(), request.body)
+    return { data: await saveTicketRecipients(ctx.db, admin.id, emails) }
+  })
   app.post('/tickets/:id/action', async request => {
     const admin = requireAdmin(request)
     const { id } = parse(z.object({ id: z.string().uuid() }), request.params)
@@ -106,12 +122,16 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
       .innerJoin(users, eq(tickets.userId, users.id)).where(eq(tickets.id, id))
     if (!record) throw new NotFoundError('تیکت یافت نشد.')
     const replies = await ctx.db.select({ id: ticketReplies.id, body: ticketReplies.body,
-      createdAt: ticketReplies.createdAt, sender: users.email, actor: ticketReplies.actorId }).from(ticketReplies)
+      createdAt: ticketReplies.createdAt, requestId: ticketReplies.requestId, sender: users.email, actor: ticketReplies.actorId }).from(ticketReplies)
       .innerJoin(users, eq(users.id, ticketReplies.actorId)).where(eq(ticketReplies.ticketId, id))
       .orderBy(asc(ticketReplies.createdAt), asc(ticketReplies.id))
-    return { data: { ...ticketToDto(record.ticket), ownerEmail: record.ownerEmail,
+    const staffCreated = replies.some(message => message.requestId === record.ticket.id && message.actor !== record.ticket.userId)
+    const customerMessages = replies.filter(message => message.actor === record.ticket.userId)
+    const latest = customerMessages.at(-1)?.createdAt ?? (staffCreated ? null : record.ticket.createdAt)
+    await markAdminInboxSeen(ctx.db, requireAdmin(request).id, 'tickets', id, latest)
+    return { data: { ...ticketToDto(record.ticket), ownerEmail: record.ownerEmail, ownerId: record.ticket.userId,
       createdAt: record.ticket.createdAt.toISOString(),
-      replies: replies.map(({ actor, ...message }) => ({ ...message, fromCustomer: actor === record.ticket.userId })) } }
+      replies: replies.map(({ actor, requestId: _requestId, ...message }) => ({ ...message, fromCustomer: actor === record.ticket.userId })) } }
   })
   app.post('/tickets', async request => {
     const input = parse(z.object({ requestId: z.string().uuid(), userId: z.string().uuid(),
@@ -122,12 +142,16 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
   app.get('/tickets', async request => {
     const q = parse(paging, request.query)
     const where = and(q.search ? ilike(tickets.title, `%${q.search}%`) : undefined, q.status ? eq(tickets.status, q.status) : undefined)
+    const owners = ctx.db.select({ userId: tickets.userId, lastActivity: sql<Date>`max(${tickets.updatedAt})`.as('last_activity') })
+      .from(tickets).where(where).groupBy(tickets.userId)
+      .orderBy(desc(sql`max(${tickets.updatedAt})`), desc(tickets.userId)).limit(q.limit).offset((q.page - 1) * q.limit).as('owners')
     const rows = await ctx.db.select({ ticket: tickets, ownerEmail: users.email,
       initialStaffMessage: sql<string | null>`(select left(ticket_replies.body, 180) from ticket_replies where ticket_replies.request_id = tickets.id and ticket_replies.ticket_id = tickets.id)`,
     }).from(tickets)
-      .innerJoin(users, eq(tickets.userId, users.id)).where(where).orderBy(desc(tickets.createdAt)).limit(q.limit).offset((q.page - 1) * q.limit)
-    const [count] = await ctx.db.select({ n: sql<number>`count(*)::int` }).from(tickets).where(where)
-    return { data: pageData(rows.map(row => ({ ...ticketToDto(row.ticket), ownerEmail: row.ownerEmail,
+      .innerJoin(owners, eq(tickets.userId, owners.userId)).innerJoin(users, eq(tickets.userId, users.id))
+      .where(where).orderBy(desc(owners.lastActivity), desc(owners.userId), desc(tickets.updatedAt), desc(tickets.id))
+    const [count] = await ctx.db.select({ n: sql<number>`count(distinct ${tickets.userId})::int` }).from(tickets).where(where)
+    return { data: pageData(rows.map(row => ({ ...ticketToDto(row.ticket), ownerEmail: row.ownerEmail, ownerId: row.ticket.userId,
       preview: (row.ticket.description ?? row.initialStaffMessage ?? '').slice(0, 180) })), count?.n ?? 0, q.page, q.limit) }
   })
 
@@ -213,6 +237,7 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
       ctx.db.query.orders.findMany({ where: t => eq(t.userId, id), orderBy: t => [desc(t.createdAt)], limit: 10 }),
       userDataActions(ctx.db, actor, user),
     ])
+    await markAdminInboxSeen(ctx.db, actor.id, 'users', id, user.createdAt)
     const total = userWallets.reduce((n, w) => n + w.balanceRial, 0)
     return { data: {
       user: userDto(user),
@@ -287,6 +312,7 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
       ctx.db.query.invoices.findFirst({ where: t => eq(t.orderId, id) }),
       isSuperAdmin(requireAdmin(request)) ? readOrderFinancialEvidence(ctx.db, id) : null,
     ])
+    await markAdminInboxSeen(ctx.db, requireAdmin(request).id, 'orders', id, order.createdAt)
     return { data: {
       order: orderDto(order), user: user ? userDto(user) : null,
       items: items.map(i => ({ id: i.id, description: i.description, quantity: i.quantity, totalRial: i.totalRial, totalToman: rialToToman(i.totalRial) })),
@@ -334,6 +360,7 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
     if (!s) throw new NotFoundError('سرور یافت نشد')
     const owner = await ctx.db.query.users.findFirst({ where: t => eq(t.id, s.userId) })
     const operation = isSuperAdmin(requireAdmin(request)) && s.provider === 'hetzner' ? await findBlockingManagementOperation(ctx.db, s.id) : null
+    await markAdminInboxSeen(ctx.db, requireAdmin(request).id, 'servers', id, s.activatedAt)
     return { data: { server: serverDto(s), owner: owner ? userDto(owner) : null,
       legacyPowerOperation: operation && isOrphanedPowerOperation(operation) ? managementDto(operation) : null } }
   })

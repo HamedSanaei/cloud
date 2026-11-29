@@ -166,7 +166,7 @@ function RebuildControls({ serverId, eligible, ask, reasonId, notice }: {
   const imageReason = images.loading ? 'در حال دریافت تصاویر مجاز…' : images.error ? 'دریافت تصاویر مجاز ناموفق بود.'
     : !images.data?.length ? 'تصویر سازگار برای این سرور پیدا نشد.' : null
   const description = notice || imageReason ? reasonId : undefined
-  return <>
+  return <div className="server-rebuild-form">
     <Select label="تصویر سیستم‌عامل مجاز" value={image} onChange={event => setSelection(event.target.value)}
       disabled={!!notice || !!imageReason} aria-describedby={description}>
       <option value="">انتخاب سیستم‌عامل</option>
@@ -179,5 +179,5 @@ function RebuildControls({ serverId, eligible, ask, reasonId, notice }: {
       <p id={reasonId} role="status">{imageReason}</p>
       {!images.loading && <Button size="sm" variant="secondary" onClick={images.refetch}>دریافت دوبارهٔ تصاویر</Button>}
     </div>)}
-  </>
+  </div>
 }

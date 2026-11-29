@@ -1,4 +1,4 @@
-import { apiPost } from './apiClient'
+import { apiGet, apiPost } from './apiClient'
 
 export type EmailProof = { token: string; code: string }
 export type EmailChallenge = { token: string; destination: string; expiresIn: number; resendAfter: number }
@@ -10,8 +10,11 @@ export type OperationIntent = {
 export const operationHeaders = (proof?: EmailProof): Record<string, string> => proof
   ? { 'x-operation-token': proof.token, 'x-operation-code': proof.code } : {}
 
-export const startOperationEmail = async (intent: OperationIntent) =>
-  (await apiPost<{ data: EmailChallenge }>('/auth/operation-email/start', intent)).data
+export type OperationChannel = 'email' | 'sms'
+export const getOperationChannels = async () =>
+  (await apiGet<{ data: Record<OperationChannel, string | null> }>('/auth/operation-email/channels')).data
+export const startOperationEmail = async (intent: OperationIntent, channel: OperationChannel = 'email') =>
+  (await apiPost<{ data: EmailChallenge }>('/auth/operation-email/start', { ...intent, channel })).data
 export const cancelOperationEmail = (token: string) => apiPost('/auth/operation-email/cancel', { token })
 export const startAccountEmail = async (email: string, proof: { token?: string; password?: string; totp?: string } = {}) =>
   (await apiPost<{ data: EmailChallenge }>('/auth/account-email/start', { email, ...proof })).data

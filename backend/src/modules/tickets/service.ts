@@ -7,6 +7,7 @@ import { writeAudit } from '../audit/service.js'
 import { ticketToDto } from '../../lib/dto.js'
 import { publishNotification } from '../notifications/service.js'
 import { containsSearch } from '../../lib/list-search.js'
+import { enqueueTicketCreatedEmails } from './admin-email.js'
 import { enqueueTicketReplyEmail } from './email.js'
 
 // Keep the outer ID qualified when Drizzle renders this as a selected expression.
@@ -120,6 +121,7 @@ export async function createSupportTicket(db: DbClient, userId: string, input: {
     await writeAudit(tx, { actorId: userId, action: 'ticket.created', targetType: 'ticket', targetId: ticket!.id, metadata: { serverId: input.serverId ?? null } })
     await publishNotification(tx, { userId, eventKey: `ticket:${ticket!.id}:created`, title: 'تیکت ثبت شد',
       body: `تیکت «${ticket!.title}» برای پشتیبانی ثبت شد.`, href: `/tickets?ticket=${ticket!.id}`, type: 'info' })
+    await enqueueTicketCreatedEmails(tx, ticket!.id)
     await enqueueSms(tx, 'ticketCreated', userId, `ticket:${ticket!.id}:created`, { ticketNumber: ticket!.id })
     return ticketToDto(ticket!)
   })

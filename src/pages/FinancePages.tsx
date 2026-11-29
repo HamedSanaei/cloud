@@ -21,7 +21,7 @@ import { EmptyState, LoadingState, QueryError } from '../components/ui/States'
 import { Badge, Table } from '../components/ui/Table'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { ApiError } from '../lib/apiClient'
-import { getInvoice, getWalletSummary, listFinancialDocuments, listTransactions } from '../lib/endpoints'
+import { getInvoice, getInvoiceServers, getWalletDeposit, getWalletSummary, listFinancialDocuments, listTransactions } from '../lib/endpoints'
 import { displayTimeZone, formatCount, formatFaDateTime, formatToman } from '../lib/format'
 import { normalizeSearchText } from '../../backend/src/contracts/search-text'
 import { useCustomerHistory } from '../hooks/useCustomerHistory'
@@ -183,6 +183,12 @@ function FinancialList({ type }: FinancialListProps) {
   const [status, setStatus] = useState('all')
   const isInvoice = type === 'invoice'
   const Icon = isInvoice ? FileText : CreditCard
+  const [serverId, setServerId] = useState('')
+  const [depositId, setDepositId] = useState<string | null>(null)
+  const invoiceServers = useApiQuery(() => isInvoice ? getInvoiceServers() : Promise.resolve([]), [isInvoice])
+  const deposit = useApiQuery(() => depositId ? getWalletDeposit(depositId) : Promise.resolve(null), [depositId])
+  const zone = displayTimeZone(user?.timezone)
+  const depositRow = deposit.data?.id === depositId ? deposit.data : null
 
   const active = useCustomerHistory(async filters => {
     try { return { ...await listFinancialDocuments(type, filters), unavailable: '' } }
@@ -190,11 +196,11 @@ function FinancialList({ type }: FinancialListProps) {
       if (isInvoice && error instanceof ApiError && error.status === 501) return { items: [], pagination: undefined, unavailable: error.message }
       throw error
     }
-  }, { search: query, status }, type)
+  }, { search: query, status, serverId: serverId || undefined }, type)
   const { search, loading, resetPage } = active
 
   const rows = useMemo(() => {
-    const items = (active.data?.items ?? []) as Array<Partial<Pick<Invoice, 'description' | 'traffic' | 'dueAt' | 'paidAt'>> & {
+    const items = (active.data?.items ?? []) as Array<Partial<Pick<Invoice, 'description' | 'traffic' | 'dueAt' | 'paidAt' | 'billingPeriod'>> & {
       number: string; invoiceNumber?: string; paymentReference?: string; status: string; amount: number; formattedAmount?: string; date: string; id: string
     }>
     if (active.data?.pagination) return items
@@ -210,23 +216,28 @@ function FinancialList({ type }: FinancialListProps) {
   return (
     <div className="page-stack financial-list-page">
       <PageHeader
-        title={isInvoice ? 'فاکتورها 📄' : 'درخواست‌های شارژ 💳'}
+        title={isInvoice ? 'فاکتورها 📄' : 'پیگیری واریز به کیف پول'}
         subtitle={isInvoice ? 'مشاهده و مدیریت فاکتورهای شما' : 'مشاهده وضعیت درخواست‌های واریز به کیف پول'}
         icon={<Icon />}
       />
       <FilterPanel
         query={query}
         onQueryChange={value => { setQuery(value); resetPage() }}
-        placeholder={isInvoice ? 'جستجو در شماره فاکتور یا توضیحات...' : 'جستجو در شماره درخواست، پیگیری پرداخت یا فاکتور...'}
-        onReset={() => { setQuery(''); setStatus('all'); resetPage() }}
+        placeholder={isInvoice ? 'جستجو در شماره فاکتور یا توضیحات...' : 'جست‌وجو با شناسهٔ درخواست یا شمارهٔ پیگیری پرداخت'}
+        onReset={() => { setQuery(''); setStatus('all'); setServerId(''); resetPage() }}
       >
         <Select value={status} onChange={(event) => { setStatus(event.target.value); resetPage() }} aria-label="وضعیت">
           <option value="all">همه وضعیت‌ها</option>
           {Object.entries(isInvoice ? invoiceStatusLabels : chargeStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </Select>
+        {isInvoice && <Select value={serverId} onChange={event => { setServerId(event.target.value); resetPage() }} aria-label="سرور">
+          <option value="">همهٔ سرورها</option>
+          {invoiceServers.data?.map(server => <option key={server.id} value={server.id}>{server.name} · {server.ip ? server.ip + ' · ' : ''}{server.id.slice(0, 8)}</option>)}
+        </Select>}
       </FilterPanel>
+      {isInvoice && invoiceServers.error && <QueryError message={invoiceServers.error} onRetry={invoiceServers.refetch} />}
       <Card className={!loading && !active.error && !active.data?.unavailable && !rows.length ? 'resource-empty-card' : undefined}>
-        <SectionHeading title={isInvoice ? 'لیست فاکتورها' : 'لیست درخواست‌ها'} />
+        <SectionHeading title={isInvoice ? 'لیست فاکتورها' : 'سوابق واریز به کیف پول'} />
         {loading ? (
           <LoadingState label="در حال دریافت..." />
         ) : active.error ? (
@@ -236,16 +247,16 @@ function FinancialList({ type }: FinancialListProps) {
         ) : !rows.length ? (
           <EmptyState
             icon={isInvoice ? FileText : ArrowDownToLine}
-            title={isInvoice ? 'فاکتوری یافت نشد' : 'درخواست شارژی یافت نشد'}
-            description={query || status !== 'all' ? 'فیلتر یا عبارت جستجو را تغییر دهید.' : isInvoice ? 'فاکتورهای صادرشده در این بخش نمایش داده می‌شوند.' : 'پس از ثبت واریز، وضعیت درخواست اینجا نمایش داده می‌شود.'}
+            title={isInvoice ? 'فاکتوری یافت نشد' : 'هنوز واریزی برای پیگیری ثبت نشده است.'}
+            description={query || status !== 'all' || serverId ? 'فیلتر یا عبارت جستجو را تغییر دهید.' : isInvoice ? 'فاکتورهای صادرشده در این بخش نمایش داده می‌شوند.' : 'پس از ثبت واریز، وضعیت درخواست اینجا نمایش داده می‌شود.'}
             action={isInvoice ? <LinkButton to="/dashboard">بازگشت به داشبورد</LinkButton> : <LinkButton to="/wallet" icon={<Plus size={18} />}>شارژ کیف پول</LinkButton>}
           />
         ) : (
-          <Table headers={isInvoice ? ['شماره', 'شرح', 'مبلغ', 'تاریخ', 'وضعیت'] : ['شماره', 'شماره پیگیری پرداخت', 'فاکتور', 'مبلغ', 'تاریخ', 'وضعیت', 'پیگیری']}>
+          <Table headers={isInvoice ? ['شماره فاکتور', 'شرح', 'مبلغ', zone === 'Asia/Tehran' ? 'صدور · به وقت ایران' : 'صدور · ' + zone, 'وضعیت'] : ['شناسهٔ درخواست', 'شماره پیگیری پرداخت', 'فاکتور', 'مبلغ', 'تاریخ', 'وضعیت', 'پیگیری']}>
             {rows.map((row) => (
               <tr key={row.id}>
-                <td>{row.number}</td>
-                <td>{isInvoice ? <>{invoiceDescription(row.description)}{row.traffic?.length ? <details>
+                <td>{isInvoice ? <Link className="invoice-detail-link" to={`?invoice=${encodeURIComponent(row.id)}`}>مشاهدهٔ فاکتور <bdi>{row.number}</bdi></Link> : <bdi>{row.number}</bdi>}</td>
+                <td>{isInvoice ? <>{invoiceDescription(row.description)}{row.billingPeriod?.interval === 'HOURLY' && <InvoicePeriod period={row.billingPeriod} timezone={zone} />}{row.traffic?.length ? <details>
                   <summary>جزئیات ترافیک مازاد</summary>
                   <ul>{row.traffic.map(line => <li key={line.month}>
                     <bdi>{line.month}</bdi> · حجم صورتحساب <bdi>{formatTrafficTb(line.blocks * hetznerTrafficBlockBytes)}</bdi> · {formatCount(line.totalRial)} ریال (مالیات {formatCount(line.taxRial)} ریال)
@@ -254,18 +265,35 @@ function FinancialList({ type }: FinancialListProps) {
                   </li>)}</ul>
                 </details> : null}</> : chargeReferences(row).paymentReference ?? '—'}</td>
                 {!isInvoice && <td>{chargeReferences(row).invoiceNumber ?? '—'}</td>}
-                <td>{row.formattedAmount ?? formatToman(row.amount)}</td>
-                <td><FinancialDate label={isInvoice ? 'صدور' : undefined} date={row.date} dueAt={isInvoice ? row.dueAt : undefined} paidAt={isInvoice ? row.paidAt : undefined} timezone={user?.timezone} /></td>
-                <td><Badge tone={isInvoice && row.status === 'overdue' ? 'warning' : undefined}>{(isInvoice ? invoiceStatusLabels : chargeStatusLabels)[row.status] ?? 'نامشخص'}</Badge></td>
-                {!isInvoice && <td><LinkButton to={`/wallet?charge=${encodeURIComponent(row.id)}`} variant="secondary">پیگیری درخواست</LinkButton></td>}
+                <td className="invoice-amount"><bdi>{row.formattedAmount ?? formatToman(row.amount)}</bdi></td>
+                <td>{isInvoice ? <><strong><time dateTime={row.date}>{formatFaDateTime(row.date, zone, false)}</time></strong>
+                  {row.dueAt && ['pending', 'overdue'].includes(row.status) && <span className="invoice-period">سررسید <time dateTime={row.dueAt}>{formatFaDateTime(row.dueAt, zone, false)}</time></span>}</>
+                  : <FinancialDate date={row.date} timezone={zone} />}</td>
+                <td className={isInvoice && row.status === 'paid' ? 'invoice-paid' : undefined}><Badge tone={isInvoice && row.status === 'overdue' ? 'warning' : undefined}>{(isInvoice ? invoiceStatusLabels : chargeStatusLabels)[row.status] ?? 'نامشخص'}</Badge></td>
+                {!isInvoice && <td><Button variant="secondary" onClick={() => setDepositId(row.id)}>پیگیری پرداخت</Button></td>}
               </tr>
             ))}
           </Table>
         )}
         {!loading && !active.error && <HistoryPagination label="صفحه‌بندی سوابق مالی" {...active} />}
       </Card>
+      {depositId && <Modal open trapFocus title="پیگیری پرداخت" onClose={() => setDepositId(null)}>
+        {deposit.loading && <LoadingState label="دریافت جزئیات پرداخت…" />}
+        {deposit.error && <QueryError message={deposit.error} onRetry={deposit.refetch} />}
+        {depositRow && <dl className="server-facts">
+          <div><dt>شناسهٔ درخواست</dt><dd><bdi>{depositRow.number}</bdi></dd></div>
+          <div><dt>مبلغ</dt><dd>{depositRow.formattedAmount ?? formatToman(depositRow.amount)}</dd></div>
+          <div><dt>تاریخ و ساعت</dt><dd><FinancialDate date={depositRow.date} timezone={zone} /></dd></div>
+          <div><dt>وضعیت</dt><dd>{chargeStatusLabels[depositRow.status] ?? 'نامشخص'}</dd></div>
+          {chargeReferences(depositRow).paymentReference && <div><dt>شمارهٔ پیگیری پرداخت</dt><dd><bdi>{chargeReferences(depositRow).paymentReference}</bdi></dd></div>}
+        </dl>}
+      </Modal>}
     </div>
   )
+}
+
+function InvoicePeriod({ period, timezone }: { period: NonNullable<Invoice['billingPeriod']>; timezone?: string }) {
+  return <span className="invoice-period">از <time dateTime={period.start}>{formatFaDateTime(period.start, timezone, false)}</time> تا <time dateTime={period.end}>{formatFaDateTime(period.end, timezone, false)}</time></span>
 }
 
 export function InvoicesPage() {
@@ -282,9 +310,23 @@ export function InvoicesPage() {
     {invoice.loading && <LoadingState label="در حال دریافت فاکتور..." />}
     {invoice.error && <QueryError message={invoice.error} onRetry={invoice.refetch} />}
     {data && <div className="form-stack">
-      <p>{invoiceDescription(data.description)}</p><strong>{formatToman(data.amount)}</strong>
+      <header><h3>پارس سرور</h3><p>{invoiceDescription(data.description)}</p>
+        {data.order && <p>سفارش <bdi>{data.order.orderNumber}</bdi> · سرور <bdi>{data.order.hostname}</bdi> · {invoicePeriods[data.order.billingInterval]}</p>}
+      </header>
+      {data.billingPeriod && <div><strong>دورهٔ صورتحساب · {invoicePeriods[data.billingPeriod.interval]}</strong><InvoicePeriod period={data.billingPeriod} timezone={user?.timezone} /></div>}
+      {!!data.items?.length && <Table headers={['قلم', 'تعداد', 'نرخ واحد', 'مبلغ']}>
+        {data.items.map(item => <tr key={item.id}><td>{invoiceDescription(item.description)}</td><td>{formatCount(item.quantity)}</td>
+          <td><bdi>{formatToman(item.unitAmountRial / 10)}</bdi></td><td><bdi>{formatToman(item.totalRial / 10)}</bdi></td></tr>)}
+      </Table>}
+      <dl className="server-facts">
+        {data.subtotalRial != null && <div><dt>جمع قبل از مالیات و تخفیف</dt><dd>{formatToman(data.subtotalRial / 10)}</dd></div>}
+        {data.taxRial != null && <div><dt>مالیات</dt><dd>{formatToman(data.taxRial / 10)}</dd></div>}
+        {!!data.discountRial && <div><dt>تخفیف</dt><dd>{formatToman(data.discountRial / 10)}</dd></div>}
+        <div><dt>جمع فاکتور</dt><dd><strong>{formatToman(data.amount)}</strong></dd></div>
+        {data.status === 'paid' && <div><dt>روش پرداخت</dt><dd>{data.paymentMethod === 'wallet' ? 'از موجودی کیف پول' : 'در سوابق فاکتور ثبت نشده است'}</dd></div>}
+      </dl>
       <p>{invoiceStatusLabels[data.status] || data.status}</p>
-      <p><FinancialDate date={data.date} dueAt={data.dueAt} paidAt={data.paidAt} timezone={user?.timezone} /></p>
+      <p><FinancialDate label="صدور" date={data.date} dueAt={data.dueAt} paidAt={data.paidAt} timezone={user?.timezone} /></p>
     </div>}
   </Modal></>
 }

@@ -3,7 +3,6 @@ import { Power, TriangleAlert } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/FormControls'
 import { Modal } from '../ui/Modal'
-import { Card } from '../ui/Card'
 import { formatFaDateTime, formatToman } from '../../lib/format'
 import { acknowledgeServerPassword, actionLabels, claimServerPassword, type ManagementAction, type ServerDetail, type ServerOperation } from '../../lib/serverManagement'
 
@@ -27,7 +26,7 @@ export function DestructiveConfirmation({ server, action, busy, error, onClose, 
           ? protectionChange.to ? 'این حفاظت مانع حذف سرور می‌شود تا زمانی که آن را غیرفعال کنید.' : 'پس از غیرفعال‌سازی حفاظت، حذف سرور مجاز می‌شود. این تغییر به‌خودی‌خود سرور را حذف نمی‌کند.'
           : protectionChange.to ? 'این حفاظت مانع نصب مجدد سیستم‌عامل می‌شود تا زمانی که آن را غیرفعال کنید.' : 'پس از غیرفعال‌سازی حفاظت، نصب مجدد سیستم‌عامل مجاز می‌شود. این تغییر به‌خودی‌خود نصب مجدد انجام نمی‌دهد.'}</p>
       </> : <p role="alert">نوع تغییر حفاظت قابل تأیید نیست؛ وضعیت سرور را دوباره بررسی کنید.</p>)}
-      {(destructive || forced) && <p className="server-danger-note"><TriangleAlert size={20} />{destructive ? 'این عملیات داده‌های دیسک سرور را از بین می‌برد و بازگشت‌پذیر نیست.' : 'این فرمان بدون انتظار برای خاموش‌شدن نرم سیستم‌عامل اجرا می‌شود و ممکن است داده‌های ذخیره‌نشده از بین بروند.'}</p>}
+      {(destructive || forced) && <p className="server-danger-note"><TriangleAlert size={20} />{action === 'delete' ? <>با حذف سرور «<bdi>{server.name}</bdi>»، داده‌های روی دیسک آن برای همیشه پاک می‌شوند.</> : destructive ? 'این عملیات داده‌های دیسک سرور را از بین می‌برد و بازگشت‌پذیر نیست.' : 'این فرمان بدون انتظار برای خاموش‌شدن نرم سیستم‌عامل اجرا می‌شود و ممکن است داده‌های ذخیره‌نشده از بین بروند.'}</p>}
       {action === 'delete' && <p className="server-notice">تمدید و برداشت‌های آیندهٔ همین سرور فقط پس از تأیید حذف در Hetzner به‌طور نهایی متوقف می‌شوند. منابع مستقل مانند Volume، Snapshot و IP ممکن است باقی بمانند. برای دورهٔ پیش‌پرداخت، بازپرداخت خودکار انجام نمی‌شود.</p>}
       <Input autoComplete="off" label={`برای تأیید، ${server.name} را دقیق تایپ کنید`} value={typed} onChange={event => setTyped(event.target.value)} disabled={busy} dir="ltr" />
       <label className="server-checkbox"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} disabled={busy} />پیامدهای این عملیات روی سرور مشخص‌شده را می‌پذیرم.</label>
@@ -35,7 +34,7 @@ export function DestructiveConfirmation({ server, action, busy, error, onClose, 
     </div>
   </Modal>
 }
-const operationLabels = { queued: 'در صف', dispatching: 'در حال ارسال', provider_accepted: 'پذیرفته‌شده توسط Hetzner', confirmed: 'تأیید نهایی', outcome_unknown: 'نتیجه نامشخص', failed: 'ناموفق' }
+const operationLabels = { queued: 'در صف', dispatching: 'در حال ارسال', provider_accepted: 'پذیرفته‌شده توسط Hetzner', confirmed: 'با موفقیت انجام شد', outcome_unknown: 'نتیجه نامشخص', failed: 'ناموفق' }
 export function ServerOperationStatus({ operation }: { operation: ServerOperation }) {
   const ip = operation.primaryIpv4
   const ipSteps: Record<string, string> = { shutdown: 'خاموشی نرم سرور', create: 'دریافت آدرس جدید', detach_old: 'جداسازی آدرس قبلی', attach_new: 'اتصال آدرس جدید', restart: 'روشن‌کردن سرور', remove_old: 'آزادسازی آدرس قبلی', detach_new: 'جداسازی آدرس جدید', restore_old: 'بازیابی آدرس قبلی', restart_old: 'بازیابی وضعیت برق', remove_new: 'آزادسازی آدرس جدید' }
@@ -49,12 +48,17 @@ export function ServerOperationStatus({ operation }: { operation: ServerOperatio
   </article>
 }
 export function ServerBillingTerminationState({ server }: { server: ServerDetail }) {
-  return <Card className="server-billing-termination"><h3>وضعیت پایان اشتراک</h3><strong>{server.billing.futureDebits === 'stopped' ? 'حذف قطعی تأیید شد؛ برداشت‌های آینده متوقف‌اند.' : server.billing.futureDebits === 'held_pending_confirmation' ? 'نتیجهٔ حذف هنوز نهایی نیست؛ تمدیدهای جدید موقتاً نگه داشته شده‌اند.' : 'اشتراک طبق دورهٔ خریداری‌شده محاسبه می‌شود.'}</strong><p>سوابق مالی قبلی حفظ می‌شوند. خاموش‌کردن VM هزینهٔ ارائه‌دهنده را متوقف نمی‌کند.</p></Card>
+  return <section className="server-billing-termination"><h3>وضعیت برداشت</h3><strong>{server.billing.futureDebits === 'stopped' ? 'حذف قطعی تأیید شد؛ برداشت‌های آینده متوقف‌اند.' : server.billing.futureDebits === 'held_pending_confirmation' ? 'نتیجهٔ حذف هنوز نهایی نیست؛ تمدیدهای جدید موقتاً نگه داشته شده‌اند.' : 'اشتراک طبق دورهٔ خریداری‌شده محاسبه می‌شود.'}</strong><p>سوابق مالی قبلی حفظ می‌شوند. خاموش‌کردن VM هزینهٔ ارائه‌دهنده را متوقف نمی‌کند.</p></section>
 }
-export function OneTimePassword({ server, operationId, onClose }: { server: ServerDetail; operationId: string; onClose: () => void }) {
+export function OneTimePassword({ server, operationId, onClose, automatic = false }: {
+  server: ServerDetail; operationId: string; onClose: () => void; automatic?: boolean
+}) {
   const operation = server.operations.find(item => item.id === operationId)
   const [secret, setSecret] = useState<{ password: string; expiresAt: string } | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const mounted = useRef(true)
+  const autoClaim = useRef<ReturnType<typeof claimServerPassword> | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
     if (!secret) return
@@ -64,6 +68,22 @@ export function OneTimePassword({ server, operationId, onClose }: { server: Serv
     document.addEventListener('visibilitychange', hide)
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', hide) }
   }, [secret, onClose])
+  const failed = operation?.status === 'failed' || operation?.status === 'outcome_unknown'
+  const confirmed = operation?.status === 'confirmed'
+  useEffect(() => {
+    if (!automatic || !confirmed) return
+    let active = true
+    const accept = (result: Awaited<ReturnType<typeof claimServerPassword>>) => {
+      if (!active) return
+      if (document.visibilityState === 'hidden') closeRef.current()
+      else setSecret(result)
+    }
+    autoClaim.current ??= claimServerPassword(server.id, operationId)
+    void autoClaim.current.then(accept, () => {
+      if (active) setError('بازنشانی موفق بود. دریافت امن رمز در این پنجره ممکن نشد؛ وضعیت را در فهرست عملیات بررسی کنید.')
+    })
+    return () => { active = false }
+  }, [automatic, confirmed, operationId, server.id])
   const claim = async () => {
     if (busy) return; setBusy(true)
     try { const result = await claimServerPassword(server.id, operationId); if (mounted.current) { if (document.visibilityState === 'hidden') onClose(); else setSecret(result) } }
@@ -79,7 +99,11 @@ export function OneTimePassword({ server, operationId, onClose }: { server: Serv
       <small>شناسهٔ عملیات <bdi dir="ltr">{operation.id}</bdi></small>
     </div>}
     <p className="server-notice">رمز را در محل امن نگه دارید. پس از بستن این پنجره یا خروج از تب، نمایش دوباره ممکن نیست.</p>
-    {secret ? <><output className="server-password" dir="ltr">{secret.password}</output><div className="server-inline-actions"><Button onClick={() => { void navigator.clipboard.writeText(secret.password).catch(() => setError('کپی خودکار در این مرورگر ممکن نیست.')) }}>کپی رمز</Button><Button variant="secondary" onClick={() => { setSecret(null); void acknowledgeServerPassword(server.id, operationId); onClose() }}>مشاهده و دریافت شد</Button></div></> : <Button disabled={busy} onClick={claim}>دریافت امن رمز</Button>}
+    {automatic && confirmed && <strong role="status">رمز عبور روت با موفقیت بازنشانی شد</strong>}
+    {secret ? <><output className="server-password" dir="ltr">{secret.password}</output><div className="server-inline-actions"><Button onClick={() => { void navigator.clipboard.writeText(secret.password).catch(() => setError('کپی خودکار در این مرورگر ممکن نیست.')) }}>کپی رمز</Button><Button variant="secondary" onClick={() => { setSecret(null); void acknowledgeServerPassword(server.id, operationId); onClose() }}>مشاهده و دریافت شد</Button></div></> : automatic
+      ? (failed ? <p role="alert">{operation?.status === 'failed' ? 'بازنشانی رمز ناموفق بود.' : 'نتیجهٔ بازنشانی هنوز قابل تأیید نیست. وضعیت را در بخش عملیات بررسی کنید.'}</p>
+        : !error && <p role="status">{confirmed ? 'در حال دریافت امن رمز…' : 'در حال انتظار برای تأیید بازنشانی از ارائه‌دهنده…'}</p>)
+      : <Button disabled={busy} onClick={claim}>دریافت امن رمز</Button>}
     {error && <p role="alert">{error}</p>}
     </div>
   </Modal>

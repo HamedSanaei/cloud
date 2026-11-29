@@ -28,6 +28,8 @@ beforeEach(() => {
   sessionStorage.clear(); balance = 0; posts = []; availableCatalog = catalog
   acceptedOrder = null; pricingUnavailable = false; holdOrderResponse = false; releaseOrderResponse = undefined
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/auth/operation-email/channels')) return Response.json({ data: { email: 'f***@example.test', sms: null } })
+    if (url.endsWith('/auth/operation-email/cancel')) return Response.json({ data: { cancelled: true } })
     if (init?.method === 'POST') {
       if (url.endsWith('/auth/operation-email/start')) {
         return Response.json({ data: { token: 'fixture', destination: 'qa@test.local', expiresIn: 120, resendAfter: 60 } })

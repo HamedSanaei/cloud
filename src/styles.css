@@ -1511,6 +1511,12 @@ textarea:focus-visible {
 .badge--warning { background: var(--warning-soft); color: var(--warning); }
 .badge--danger { background: var(--danger-soft); color: var(--danger); }
 .badge--info { background: var(--brand-100); color: var(--brand-600); }
+.invoice-amount { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.invoice-period { display: block; margin-block-start: 4px; }
+.invoice-detail-link { color: var(--brand-600); text-decoration: underline; text-underline-offset: 3px; }
+.invoice-paid .badge { font-size: 14px; font-weight: 650; }
+:root[data-theme='dark'] .invoice-paid .badge { background: #143a2c; color: #b5f7d7; }
+:root[data-theme='dark'] :is(.nav-item--active, .invoice-detail-link) { color: #bfdbfe; }
 
 .settings-card {
   display: grid;

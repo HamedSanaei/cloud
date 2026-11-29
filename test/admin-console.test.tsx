@@ -6,7 +6,7 @@ import { AdminOverview, AdminUserPage } from '../src/admin/AdminPages'
 
 const { getAuth, query } = vi.hoisted(() => ({
   getAuth: vi.fn(),
-  query: vi.fn(),
+  query: vi.fn(() => ({ data: null, loading: false, error: null, refetch: vi.fn() })),
 }))
 
 vi.mock('../src/auth/AuthContext', () => ({

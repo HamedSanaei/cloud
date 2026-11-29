@@ -50,7 +50,7 @@ async function snapshot(client: PoolClient): Promise<Snapshot> {
   const schemaHead = String((await client.query('select max(created_at) as head from drizzle.__drizzle_migrations')).rows[0].head)
   const counts: Record<string, number> = {}, hash = createHash('sha256')
   // Read under a single exported repeatable-read snapshot when backing up.
-  for (const table of ['sms_preferences', 'sms_outbox', 'service_incidents', 'ticket_replies', 'ticket_reply_emails', 'server_activation_emails', 'users', 'tickets', 'wallets', 'wallet_transactions', 'orders', 'order_items', 'order_events', 'invoices', 'invoice_items', 'subscriptions', 'subscription_events', 'renewal_attempts', 'servers', 'hetzner_traffic_periods', 'provider_operations', 'wallet_payments', 'gateway_credentials', 'admin_adjustments', 'pricing_rules']) {
+  for (const table of ['sms_preferences', 'sms_outbox', 'service_incidents', 'ticket_replies', 'ticket_reply_emails', 'ticket_created_emails', 'server_activation_emails', 'users', 'tickets', 'wallets', 'wallet_transactions', 'orders', 'order_items', 'order_events', 'invoices', 'invoice_items', 'subscriptions', 'subscription_events', 'renewal_attempts', 'servers', 'hetzner_traffic_periods', 'provider_operations', 'wallet_payments', 'gateway_credentials', 'admin_adjustments', 'pricing_rules']) {
     // Authorizing recovery creates sessions. Their permanently disabled login
     // notices have no sending side effect, just like transient session records.
     // Every preference and every pending/sending/accepted/unknown SMS still
@@ -58,8 +58,8 @@ async function snapshot(client: PoolClient): Promise<Snapshot> {
     const ignoredLogin = table === 'sms_outbox' ? "not (key='newLogin' and status='skipped_disabled')" : 'true'
     counts[table] = Number((await client.query(`select count(*) as n from public.${table} where ${ignoredLogin}`)).rows[0].n)
     if (table === 'tickets') continue
-    const idColumn = table === 'sms_preferences' ? 'key' : table === 'ticket_reply_emails' ? 'reply_id' : table === 'server_activation_emails' ? 'server_id' : 'id'
-    let after = ['order_events', 'subscription_events'].includes(table) ? '0' : table === 'sms_preferences' ? '' : '00000000-0000-0000-0000-000000000000'
+    const idColumn = table === 'sms_preferences' ? 'key' : table === 'ticket_created_emails' ? "(ticket_id::text || '/' || recipient)" : table === 'ticket_reply_emails' ? 'reply_id' : table === 'server_activation_emails' ? 'server_id' : 'id'
+    let after = ['order_events', 'subscription_events'].includes(table) ? '0' : ['sms_preferences', 'ticket_created_emails'].includes(table) ? '' : '00000000-0000-0000-0000-000000000000'
     for (;;) {
       const record = table === 'users' ? `jsonb_build_object('id',id,'email',email,'mobile',mobile,'role',role,'status',status,'password',password_hash,'totp',totp_secret_encrypted,'twoFactor',two_factor_enabled,'recovery',recovery_codes_hash,'emailVerified',email_verified_at,'mobileVerified',mobile_verified_at)` : 'row_to_json(t)'
       const { rows } = await client.query(`select ${idColumn} as id, ${record} as data from public.${table} t where ${idColumn} > $1 and ${ignoredLogin} order by ${idColumn} limit 1000`, [after])
@@ -70,7 +70,7 @@ async function snapshot(client: PoolClient): Promise<Snapshot> {
   }
   hash.update(JSON.stringify((await client.query('select * from fx_rates order by id')).rows))
   hash.update(JSON.stringify((await client.query('select * from providers order by id')).rows))
-  hash.update(JSON.stringify((await client.query("select value from settings where key='tabapay.active'")).rows))
+  hash.update(JSON.stringify((await client.query("select key, value from settings where key in ('tabapay.active', 'admin.ticket.email.recipients') order by key")).rows))
   const auditHead = Number((await client.query('select coalesce(max(id),0) as n from audit_logs')).rows[0].n)
   return { pgMajor, schemaHead, auditHead, financialHash: hash.digest('hex'), counts, instanceId: configured().SYSTEM_INSTANCE_ID,
     keyContext: keyContext() }

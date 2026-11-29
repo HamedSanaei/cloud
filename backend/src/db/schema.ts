@@ -26,6 +26,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -848,6 +849,25 @@ export const ticketReplyEmails = pgTable('ticket_reply_emails', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [index('ticket_reply_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`)])
 
+export const adminInboxReads = pgTable('admin_inbox_reads', {
+  adminId: uuid('admin_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: varchar('kind', { length: 16 }).notNull(),
+  itemId: uuid('item_id').notNull(),
+  seenThrough: timestamp('seen_through', { withTimezone: true }).notNull(),
+}, t => [primaryKey({ columns: [t.adminId, t.kind, t.itemId] })])
+
+export const ticketCreatedEmails = pgTable('ticket_created_emails', {
+  ticketId: uuid('ticket_id').notNull().references(() => tickets.id, { onDelete: 'cascade' }),
+  recipient: text('recipient').notNull(),
+  status: varchar('status', { length: 30 }).notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ columns: [t.ticketId, t.recipient] }),
+  index('ticket_created_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`),
+])
+
 export const serverActivationEmails = pgTable('server_activation_emails', {
   serverId: uuid('server_id').primaryKey().references(() => servers.id, { onDelete: 'cascade' }),
   recipientHash: text('recipient_hash').notNull(),
@@ -919,6 +939,8 @@ export const smsOutbox = pgTable('sms_outbox', {
   values: jsonb('values').$type<Record<string, string>>().notNull(),
   status: varchar('status', { length: 40 }).notNull(),
   segments: integer('segments'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   attemptedAt: timestamp('attempted_at', { withTimezone: true }),
   finishedAt: timestamp('finished_at', { withTimezone: true }),

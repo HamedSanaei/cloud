@@ -30,6 +30,7 @@ export interface Server {
   orderId?: string
   provider?: string
   serverType?: string
+  planName?: string
   os?: string
   ipv6?: string
   lifecycle?: ServerLifecycle
@@ -179,6 +180,13 @@ export interface Invoice {
   date: string
   dueAt?: string
   paidAt?: string
+  billingPeriod?: { interval: string; start: string; end: string; baseRial?: number }
+  order?: { id: string; orderNumber: string; hostname: string; billingInterval: string }
+  paymentMethod?: 'wallet' | null
+  subtotalRial?: number
+  taxRial?: number
+  discountRial?: number
+  items?: Array<{ id: string; description: string; quantity: number; unitAmountRial: number; totalRial: number }>
   traffic?: Array<{ month: string; previousOutgoingBytes: number; outgoingBytes: number; includedBytes: number; blocks: number;
     fxRate: string; fxAt: string; taxRial: number; totalRial: number }>
 }

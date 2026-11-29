@@ -10,7 +10,8 @@ import { parse } from '../../http/validate.js'
 import { AppError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { canonical, digest } from '../system/security.js'
 import { consumeChallenge, findChallenge, issueChallenge, recordEmailDelivery, verifyChallengeCode } from './challenges.js'
-import { maskEmail, sendEmailOtp } from './delivery.js'
+import { assertAuthSmsEnabled, deliverAuthSms } from '../notifications/sms.js'
+import { maskEmail, maskMobile, sendEmailOtp } from './delivery.js'
 import { verifyPassword, type SessionUser } from './service.js'
 import { decryptTotpSecret, verifyTotp } from './totp.js'
 import { internalEmail } from './email-address.js'
@@ -18,6 +19,8 @@ import { internalEmail } from './email-address.js'
 const operationKind = 'server_operation_email'
 const accountKind = 'account_email'
 const unavailableEmail = () => new ConflictError('این ایمیل قبلاً ثبت شده است. وارد حساب قبلی شوید یا ایمیل دیگری وارد کنید.')
+const channelSchema = z.enum(['email', 'sms'])
+type OperationChannel = z.infer<typeof channelSchema>
 const tokenSchema = z.string().regex(/^ch_[a-zA-Z0-9_-]{43}$/)
 const codeSchema = z.string().regex(/^\d{6}$/)
 export const operationKey = z.string().min(8).max(128)
@@ -35,21 +38,24 @@ async function boundChallenge(db: DbOrTx, user: SessionUser, token: string, kind
 }
 
 export async function authorizeOperation(db: DbClient, user: SessionUser, headers: Record<string, unknown>, intent: OperationIntent): Promise<OperationAuthorization> {
-  if (!headers['x-operation-token'] || !headers['x-operation-code']) throw new AppError(403, 'operation_email_required', 'تأیید ایمیلی برای این عملیات لازم است')
+  if (!headers['x-operation-token'] || !headers['x-operation-code']) throw new AppError(403, 'operation_email_required', 'تأیید کد برای این عملیات لازم است')
   const token = parse(tokenSchema, headers['x-operation-token'])
   const code = parse(codeSchema, headers['x-operation-code'])
   const row = await boundChallenge(db, user, token, operationKind)
   if (row.payload?.intent !== digest(canonical(intent))) throw new ForbiddenError('کد به این درخواست تعلق ندارد')
   await verifyChallengeCode(db, token, code, operationKind, true)
   return async tx => {
-    const [account] = await tx.select({ email: users.email, verified: users.emailVerifiedAt, status: users.status }).from(users)
+    const [account] = await tx.select({ email: users.email, emailVerified: users.emailVerifiedAt, mobile: users.mobile, mobileVerified: users.mobileVerifiedAt, status: users.status }).from(users)
       .where(eq(users.id, user.id)).for('no key update')
-    if (!account?.verified || account.status !== 'active' || account.email !== row.payload?.email) throw new ForbiddenError('ایمیل تأییدشدهٔ حساب تغییر کرده است')
+    const sms = row.payload?.channel === 'sms'
+    if (account?.status !== 'active' || (sms
+      ? !account.mobileVerified || account.mobile !== row.payload?.mobile
+      : !account.emailVerified || account.email !== row.payload?.email)) throw new ForbiddenError('روش تماس تأییدشدهٔ حساب تغییر کرده است')
     if (!await consumeChallenge(tx, row.id, row.maxAttempts)) throw new BadRequestError('کد مصرف یا منقضی شده است')
   }
 }
 
-async function start(db: DbClient, user: SessionUser, kind: typeof operationKind | typeof accountKind, to: string, data: Record<string, unknown>) {
+async function start(db: DbClient, user: SessionUser, kind: typeof operationKind | typeof accountKind, to: string, data: Record<string, unknown>, channel: OperationChannel = 'email') {
   const identifier = `${kind}:${user.id}`
   const challenge = await db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${identifier}, 0))`)
@@ -65,24 +71,41 @@ async function start(db: DbClient, user: SessionUser, kind: typeof operationKind
     if (wait > 0) throw new AppError(429, 'cooldown', `ارسال دوباره تا ${wait} ثانیهٔ دیگر امکان‌پذیر است`, { retryAfter: wait })
     // Fence a concurrent failed attempt before inheriting the attempt budget.
     const locked = previous ? (await tx.select().from(authChallenges).where(eq(authChallenges.id, previous.id)).for('update'))[0] : undefined
-    if (locked && locked.attempts >= locked.maxAttempts) throw new ForbiddenError('تعداد تلاش‌ها به حد مجاز رسیده است')
-    return issueChallenge(tx, { kind, identifier, userId: user.id, payload: { sessionId: user.sessionId, email: to, ...data },
+    const maxAttempts = kind === operationKind && (channel === 'sms' || locked?.payload?.channel === 'sms')
+      ? Math.min(locked?.maxAttempts ?? 3, 3) : locked?.maxAttempts
+    if (locked && locked.attempts >= (maxAttempts ?? locked.maxAttempts)) throw new ForbiddenError('تعداد تلاش‌ها به حد مجاز رسیده است')
+    return issueChallenge(tx, { kind, identifier, userId: user.id, payload: { sessionId: user.sessionId, ...(channel === 'sms' ? { channel, mobile: to } : { email: to }), ...data },
+      maxAttempts,
       ...(locked ? { attempts: locked.attempts, ...(kind === accountKind ? { expiresAt: locked.expiresAt } : {}),
         resendCount: locked.resendCount + 1 } : {}) })
   })
-  const sent = await sendEmailOtp(to, challenge.code, kind === operationKind ? 'operation' : 'account', challenge.expiresIn)
+  const sent = channel === 'sms' ? await deliverAuthSms(db, 'accountOperation', to, challenge.code)
+    : await sendEmailOtp(to, challenge.code, kind === operationKind ? 'operation' : 'account', challenge.expiresIn)
   await recordEmailDelivery(db, challenge.token)
   return { token: challenge.token, expiresIn: Math.max(0, Math.ceil((challenge.expiresAt.getTime() - Date.now()) / 1000)),
-    resendAfter: challenge.resendAfter, destination: maskEmail(to), ...sent }
+    resendAfter: challenge.resendAfter, destination: channel === 'sms' ? maskMobile(to) : maskEmail(to), ...sent }
 }
 
 export const registerOperationEmail: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { ctx: { db } }) => {
   const rateLimit = { max: 10, timeWindow: '1 minute' }
-  app.post('/auth/operation-email/start', { bodyLimit: 4096, config: { rateLimit } }, async (request, reply) => {
-    const user = requireUser(request), intent = parse(intentSchema, request.body)
+  app.get('/auth/operation-email/channels', async (request, reply) => {
+    const user = requireUser(request)
     const account = await db.query.users.findFirst({ where: t => eq(t.id, user.id) })
-    if (!account?.emailVerifiedAt || internalEmail(account.email)) throw new AppError(403, 'verified_email_required', 'ابتدا ایمیل حساب را در پروفایل تأیید کنید')
-    return reply.header('Cache-Control', 'no-store').status(202).send({ data: await start(db, user, operationKind, account.email, { intent: digest(canonical(intent)) }) })
+    return reply.header('Cache-Control', 'no-store').send({ data: {
+      email: account?.emailVerifiedAt && !internalEmail(account.email) ? maskEmail(account.email) : null,
+      sms: account?.mobileVerifiedAt && account.mobile ? maskMobile(account.mobile) : null,
+    } })
+  })
+  app.post('/auth/operation-email/start', { bodyLimit: 4096, config: { rateLimit } }, async (request, reply) => {
+    const user = requireUser(request), { channel, ...intent } = parse(intentSchema.extend({ channel: channelSchema.default('email') }), request.body)
+    const account = await db.query.users.findFirst({ where: t => eq(t.id, user.id) })
+    const destination = channel === 'sms' ? account?.mobileVerifiedAt && account.mobile
+      : account?.emailVerifiedAt && !internalEmail(account.email) && account.email
+    if (!destination) throw new AppError(403, channel === 'sms' ? 'verified_mobile_required' : 'verified_email_required',
+      channel === 'sms' ? 'ابتدا شمارهٔ همراه حساب را در پروفایل تأیید کنید' : 'ابتدا ایمیل حساب را در پروفایل تأیید کنید')
+    if (channel === 'sms') await assertAuthSmsEnabled(db, 'accountOperation')
+    return reply.header('Cache-Control', 'no-store').status(202).send({ data: await start(db, user, operationKind, destination,
+      { intent: digest(canonical(intent)) }, channel) })
   })
   app.post('/auth/operation-email/cancel', { config: { rateLimit } }, async request => {
     const { token } = parse(z.object({ token: tokenSchema }), request.body)

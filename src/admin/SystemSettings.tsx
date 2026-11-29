@@ -1,5 +1,6 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
+import { adminApi } from './api'
 import { useAuth } from '../auth/AuthContext'
 import { CreditCard, Database, FileClock, Settings2, WalletCards } from 'lucide-react'
 import { apiGet, apiPost, systemBinary } from '../lib/apiClient'
@@ -61,11 +62,46 @@ export function SystemSettingsLayout() {
       { to: 'primary-ipv4', label: 'تعرفهٔ تعویض IPv4', icon: Settings2 },
       { to: 'hetzner-margin', label: 'تنظیم سود سرورهای هتزنر', icon: Settings2 },
       { to: 'outbound', label: 'شبکه و پراکسی خروجی', icon: Settings2 },
+      { to: 'ticket-email', label: 'گیرندگان ایمیل تیکت‌ها', icon: Settings2 },
       { to: 'admin-roles', label: 'نقش مدیران', icon: Settings2 },
     ].map(({ to, label, icon: Icon }) => <NavLink key={to} to={to}><Icon size={19} />{label}</NavLink>)}</nav>}
     {capabilities.loading ? <p role="status">در حال بررسی دسترسی…</p> : capabilities.error ? <p role="alert">{capabilities.error}</p> : !capabilities.data?.allowed ? <Card><h2>دسترسی مدیریت مجاز نیست</h2><p>این بخش فقط برای سوپرادمین فعال قابل استفاده است.</p></Card> : <SimpleAdminActions>{!capabilities.data.encryptionReady && !isOutbound ? <Card><h2>کلید رمزگذاری آماده نیست</h2><p>برای تغییر مرچنت TabaPay باید STORE_SECRET_KEY مستقل و پایدار در تنظیمات محافظت‌شده سرور ثبت شود. سایر بخش‌های مدیریتی قابل مشاهده و استفاده هستند و عملیات Backup نیز به تنظیمات مستقل خود نیاز دارد.</p></Card> : null}<Outlet context={capabilities.data} /></SimpleAdminActions>}
   </div>
 }
+export function SystemTicketEmail() {
+  const current = useApiQuery(adminApi.ticketEmailRecipients)
+  if (current.loading) return <p role="status">در حال دریافت گیرندگان…</p>
+  if (current.error || !current.data) return <Card><p role="alert">{current.error ?? 'فهرست در دسترس نیست.'}</p>
+    <Button variant="secondary" onClick={current.refetch}>تلاش دوباره</Button></Card>
+  return <TicketEmailRecipients initial={current.data} />
+}
+
+function TicketEmailRecipients({ initial }: { initial: string[] }) {
+  const [emails, setEmails] = useState(initial.join('\n'))
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  return <Card><h2>گیرندگان ایمیل تیکت‌ها</h2>
+    <form className="form-stack" onSubmit={async event => {
+      event.preventDefault()
+      if (saving) return
+      setSaving(true); setError(''); setNotice('')
+      try {
+        const saved = await adminApi.saveTicketEmailRecipients(emails.split(/\r?\n/).map(email => email.trim()).filter(Boolean))
+        setEmails(saved.join('\n')); setNotice('فهرست ذخیره شد و از تیکت بعدی اعمال می‌شود.')
+      } catch (failure) { setError(errorText(failure)) }
+      finally { setSaving(false) }
+    }}>
+      <label className="field">نشانی ایمیل مدیران، هر نشانی در یک خط
+        <textarea dir="ltr" rows={6} maxLength={12750} disabled={saving} value={emails} onChange={event => setEmails(event.target.value)} /></label>
+      <p>با ذخیرهٔ فهرست خالی، ارسال ایمیل تیکت جدید متوقف می‌شود.</p>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      <div><Button type="submit" disabled={saving}>ذخیرهٔ گیرندگان</Button></div>
+    </form>
+  </Card>
+}
+
 export function SystemAdminRoles() {
   const { user, refresh } = useAuth()
   const navigate = useNavigate()

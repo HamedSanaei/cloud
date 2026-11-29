@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { EmailCode } from '../EmailConfirmation'
-import { cancelOperationEmail, startOperationEmail, type EmailProof } from '../../lib/operationEmail'
+import { OperationCode } from '../EmailConfirmation'
+import type { EmailProof } from '../../lib/operationEmail'
 import { platformGet, platformPost } from '../../lib/platformClient'
 import { Button } from './Button'
 import { CopyableIp } from './CopyableIp'
@@ -25,7 +25,6 @@ export function ServerManagement({ serverId, onClose }: { serverId: string; onCl
   const [image, setImage] = useState('')
   const [port, setPort] = useState('')
   const [pending, setPending] = useState<Pending | null>(null)
-  const [emailToken, setEmailToken] = useState<string>()
   const [secret, setSecret] = useState<{ claimId: string; username: string; password: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -76,7 +75,6 @@ export function ServerManagement({ serverId, onClose }: { serverId: string; onCl
   }, [refresh])
   const prepare = (action: string) => perform(async () => {
     const key = crypto.randomUUID()
-    setEmailToken(undefined)
     const body: Record<string, unknown> = action === 'reinstall' ? { image } : action === 'ssh-port' ? { port: Number(port) } : {}
     if (['power-off', 'reinstall', 'reset-password', 'delete', 'ssh-port'].includes(action)) {
       const confirmation = await platformPost<{ confirmationToken: string }>(`/servers/${serverId}/confirmations/${action}`, body, key)
@@ -109,13 +107,10 @@ export function ServerManagement({ serverId, onClose }: { serverId: string; onCl
             {pending.action === 'reinstall' && <p>سیستم‌عامل مقصد <bdi>{images.find(item => item.ref === pending.body.image)?.name}</bdi></p>}
             {pending.body.port ? <span dir="ltr">SSH: {String(pending.body.port)}</span> : null}
           </div>
-          {pending.action === 'delete' || pending.action === 'reset-password' ? <EmailCode
-            start={() => startOperationEmail({ action: pending.action === 'delete' ? 'platform_delete' : 'platform_reset_password', key: pending.key,
-              payload: { path: `/servers/${serverId}/actions/${pending.action}`, method: 'POST', body: pending.body } })}
-            submit={execute} onToken={setEmailToken} cancel={() => {
-              if (emailToken) void cancelOperationEmail(emailToken).catch(() => undefined)
-              setPending(null)
-            }} /> : <div className="platform-inline"><Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>انصراف</Button><Button variant="danger" disabled={busy} onClick={() => void execute()}>تأیید اجرای عملیات</Button></div>}
+          {pending.action === 'delete' || pending.action === 'reset-password' ? <OperationCode key={pending.key}
+            intent={{ action: pending.action === 'delete' ? 'platform_delete' : 'platform_reset_password', key: pending.key,
+              payload: { path: `/servers/${serverId}/actions/${pending.action}`, method: 'POST', body: pending.body } }}
+            execute={execute} close={() => setPending(null)} /> : <div className="platform-inline"><Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>انصراف</Button><Button variant="danger" disabled={busy} onClick={() => void execute()}>تأیید اجرای عملیات</Button></div>}
         </section>}
         <h3>سابقه و نتیجه عملیات</h3><p className="muted-copy">پذیرش درخواست به معنی موفقیت نهایی نیست. نتیجه واقعی و مجوزهای سرور خودکار تازه می‌شوند.</p>
         <Button variant="secondary" disabled={busy} onClick={() => void perform(refresh)}>تازه‌سازی وضعیت</Button>

@@ -42,7 +42,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: 'کیف پول', path: '/wallet', icon: WalletCards, keywords: ['موجودی', 'شارژ'] },
       { label: 'فاکتورها', path: '/invoices', icon: FileText, keywords: ['صورتحساب'] },
-      { label: 'درخواست‌های شارژ', path: '/charge-requests', icon: ReceiptText, keywords: ['واریز'] },
+      { label: 'پیگیری واریز به کیف پول', path: '/charge-requests', icon: ReceiptText, keywords: ['واریز'] },
     ],
   },
   {

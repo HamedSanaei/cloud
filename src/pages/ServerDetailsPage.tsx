@@ -37,10 +37,12 @@ const providerIssueText = {
 const trafficUsage = (bytes: number | null | undefined) => isTrafficByteCount(bytes) ? formatPanelTrafficTb(bytes) : missing
 const amount = (value: number | null) => value === null ? missing : formatToman(value / 10)
 const periodLabels: Record<string, string> = { HOURLY: 'ساعتی', DAILY: 'روزانه', MONTHLY: 'ماهانه' }
-const tabs = [['overview', 'نمای کلی'], ['monitoring', 'مانیتورینگ'], ['operations', 'عملیات'], ['resize', 'تغییر پلن'], ['access', 'سیستم‌عامل و دسترسی'], ['console', 'کنسول'], ['billing', 'اشتراک و هزینه'], ['settings', 'تنظیمات']] as const
+const tabs = [['overview', 'نمای کلی'], ['monitoring', 'مانیتورینگ'], ['operations', 'عملیات'], ['resize', 'تغییر پلن'], ['access', 'سیستم‌عامل و دسترسی'], ['console', 'کنسول'], ['advanced', 'امکانات پیشرفته']] as const
 type ActionRequest = { action: ManagementAction; input: Record<string, unknown>; imageLabel?: string; resizePreview?: ResizePreview; protectionChange?: ProtectionChange } | { action: 'replace_primary_ipv4'; quote: PrimaryIpv4Quote }
 export function ServerDetailsPage() {
   const { id = '' } = useParams(), [search, setSearch] = useSearchParams(), tab = search.get('tab') || 'overview'
+  const overview = ['overview', 'billing', 'settings'].includes(tab)
+  const advanced = ['advanced', 'storage', 'network'].includes(tab)
   const [consoleServer, setConsoleServer] = useState<string | null>(null)
   if (tab === 'console' && consoleServer !== id) setConsoleServer(id)
   const fresh = useRef(false)
@@ -54,6 +56,7 @@ export function ServerDetailsPage() {
   const [emailPending, setEmailPending] = useState(false)
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState<{ serverId: string; operationId: string; message: string } | null>(null)
+  const [resetReceipt, setResetReceipt] = useState<{ serverId: string; operation: ServerOperation } | null>(null)
   const [secretOperation, setSecretOperation] = useState<string | null>(null), rounds = useRef(0), key = useRef('')
   const server = detail.data?.id === id ? detail.data : null, refresh = detail.refetch
   const recheck = () => { rounds.current = 0; fresh.current = true; refresh() }
@@ -129,7 +132,10 @@ export function ServerDetailsPage() {
     setBusy(true); setError('')
     try {
       if (request.action === 'replace_primary_ipv4') await submitPrimaryIpv4(server.id, server.name, request.quote, key.current)
-      else await submitServerAction(server.id, server.name, request.action, request.input, key.current, proof)
+      else {
+        const operation = await submitServerAction(server.id, server.name, request.action, request.input, key.current, proof)
+        if (request.action === 'reset_password') setResetReceipt({ serverId: server.id, operation })
+      }
       showToast('درخواست ثبت شد؛ نتیجهٔ نهایی ارائه‌دهنده در تاریخچه نمایش داده می‌شود.', 'info')
       setEmailPending(false); setRequest(null); rounds.current = 0; refresh(); window.dispatchEvent(new Event('server-lifecycle-changed'))
     } catch (error) {
@@ -162,7 +168,7 @@ export function ServerDetailsPage() {
     <Card className="server-identity"><div><h2>{server.name}</h2><p>{[server.facts?.location || server.datacenter, server.facts?.image || server.os, server.facts?.serverType || server.serverType].filter(Boolean).join(' · ')}</p></div>
       <LifecycleBadge state={server.lifecycle} /><dl className="server-ip-list"><div><dt>IPv4</dt><dd><CopyableIp value={server.facts?.ipv4 ?? server.ip} unavailableReason={addressUnavailable} /></dd></div><div><dt>IPv6</dt><dd><CopyableIp value={server.facts?.ipv6 ?? server.ipv6} unavailableReason={addressUnavailable} /></dd></div></dl>
     </Card>
-    <nav className="server-detail-tabs" aria-label="مدیریت سرور">{tabs.map(([value, label]) => <button key={value} aria-current={(value === tab || value === 'console' && ['storage', 'network'].includes(tab)) ? 'page' : undefined} onClick={() => setSearch({ tab: value })}>{label}</button>)}</nav>
+    <nav className="server-detail-tabs" aria-label="مدیریت سرور">{tabs.map(([value, label]) => <button key={value} aria-current={(value === tab || value === 'overview' && overview || value === 'advanced' && advanced) ? 'page' : undefined} onClick={() => setSearch({ tab: value })}>{label}</button>)}</nav>
     {!server.providerAvailable && server.lifecycle !== 'terminated' && <div className="server-notice" role="status">
       {server.providerIssue ? providerIssueText[server.providerIssue] : 'اطلاعات زندهٔ ارائه‌دهنده فعلاً قابل دریافت نیست.'}
       {server.factsSource === 'snapshot' && server.factsObservedAt ? <>
@@ -171,7 +177,7 @@ export function ServerDetailsPage() {
     </div>}
     {detail.error && <QueryError message={detail.error} onRetry={refresh} />}
     {(tab === 'operations' || tab === 'resize' || tab === 'access' || !blockingOperation) && feedback && <p className="server-notice" role="status">{feedback}</p>}
-    {tab === 'overview' && <ServerOverview server={server} />}
+    {overview && <ServerOverview server={server} />}
     {tab === 'monitoring' && <ServerMonitoring server={server} />}
     {tab === 'operations' && <><Card><h2>عملیات برق سرور</h2><p className="server-notice">خاموشی نرم با خاموشی اجباری متفاوت است. خاموش‌کردن VM هزینهٔ Hetzner را متوقف نمی‌کند.</p>
       {operationRecovery}
@@ -183,11 +189,15 @@ export function ServerDetailsPage() {
       recovery={operationRecovery} recheck={recheck} checking={checkingState} openOperations={() => setSearch({ tab: 'operations' })} ask={ask} />}
     {tab === 'access' && <ServerAccess key={server.id} server={server} busy={busy} loading={detail.loading || checking} stale={!!detail.error}
       ask={ask} reveal={setSecretOperation} recheck={recheck} checkOperation={operation => { void checkOperation(operation) }} openTab={tab => setSearch({ tab })} />}
-    {consoleServer === server.id && <div className="server-detail-columns" hidden={tab !== 'console'}><ServerConsole key={server.id} serverId={server.id}
+    {consoleServer === server.id && <div hidden={tab !== 'console'}><ServerConsole key={server.id} serverId={server.id}
       block={consoleBlock ?? (detail.error ? 'refresh_failed' : checkingState ? 'checking' : null)} recheck={recheck}
       openOperations={() => setSearch({ tab: 'operations' })} />
-      <Card><h2>امکانات پیشرفته</h2><div className="server-advanced-links"><Button variant="secondary" onClick={() => setSearch({ tab: 'storage' })}>Snapshot، Backup و Volume</Button><Button variant="secondary" onClick={() => setSearch({ tab: 'network' })}>شبکه، حفاظت و Rescue</Button></div><p>{server.capabilities.unavailableReason}</p></Card></div>}
-    {tab === 'storage' && <ServerStorage server={server} />}
+      </div>}
+    {advanced && <Card><h2>امکانات پیشرفته</h2><nav className="server-advanced-links" aria-label="بخش‌های امکانات پیشرفته">
+      <Button aria-current={tab !== 'network' ? 'page' : undefined} variant={tab !== 'network' ? 'primary' : 'secondary'} onClick={() => setSearch({ tab: 'storage' })}>پشتیبان‌گیری و دیسک‌ها</Button>
+      <Button aria-current={tab === 'network' ? 'page' : undefined} variant={tab === 'network' ? 'primary' : 'secondary'} onClick={() => setSearch({ tab: 'network' })}>شبکه، حفاظت و بازیابی</Button>
+    </nav></Card>}
+    {(tab === 'storage' || tab === 'advanced') && <ServerStorage server={server} />}
     {tab === 'network' && <><ServerNetwork server={server} disabled={disabled} ask={ask} reveal={setSecretOperation} />
       <Card><h2>تعویض IPv4 اصلی</h2>{server.primaryIpv4 ? <>
         {server.provider === 'hetzner' && <><PrimaryIpv4Summary quote={server.primaryIpv4} unavailableReason={addressUnavailable} /><PrimaryIpv4Warning /></>}
@@ -198,10 +208,9 @@ export function ServerDetailsPage() {
       </> : <p>تعویض IPv4 اصلی برای این سرور در دسترس نیست.</p>}
       {latestIpChange && <ServerOperationStatus operation={latestIpChange} />}
       {blockingOperation?.action === 'replace_primary_ipv4' && operationRecovery}</Card></>}
-    {!tabs.some(([value]) => value === tab) && !['storage', 'network'].includes(tab) && <Card><p>این بخش یافت نشد.</p><Button onClick={() => setSearch({ tab: 'overview' })}>نمای کلی</Button></Card>}
-    {tab === 'billing' && <ServerBillingTerminationState server={server} />}
-    {tab === 'settings' && <Card className="server-danger-zone">
-      <div><h2>ناحیهٔ خطر</h2><p>داده‌ها از بین می‌روند. حذف باید در ارائه‌دهنده تأیید شود.</p></div>
+    {!tabs.some(([value]) => value === tab) && !overview && !advanced && <Card><p>این بخش یافت نشد.</p><Button onClick={() => setSearch({ tab: 'overview' })}>نمای کلی</Button></Card>}
+    {overview && <Card className="server-danger-zone">
+      <div><h2>حذف دائمی سرور</h2><p>داده‌ها از بین می‌روند. حذف باید در ارائه‌دهنده تأیید شود.</p></div>
       <Button variant="danger" disabled={disabled} aria-describedby={blockingOperation ? deleteBlockId : undefined} onClick={() => ask('delete')}>حذف دائمی سرور</Button>
       {blockingOperation && <div className="server-notice server-operation-recovery server-delete-block" id={deleteBlockId}>
         <p>حذف تا مشخص‌شدن نتیجهٔ «{actionLabels[blockingOperation.action] ?? 'عملیات سرور'}» در دسترس نیست.</p>
@@ -215,17 +224,20 @@ export function ServerDetailsPage() {
         </div>
       </div>}
     </Card>}
-    {request && !emailPending && (request.action !== 'delete' || tab === 'settings') && <DestructiveConfirmation key={key.current} server={server} action={request.action} protectionChange={request.action === 'change_protection' ? request.protectionChange : undefined} busy={busy} error={error} onClose={() => setRequest(null)} onConfirm={() => { void confirm() }}>
+    {request && !emailPending && (request.action !== 'delete' || overview) && <DestructiveConfirmation key={key.current} server={server} action={request.action} protectionChange={request.action === 'change_protection' ? request.protectionChange : undefined} busy={busy} error={error} onClose={() => setRequest(null)} onConfirm={() => { void confirm() }}>
       {request.action === 'replace_primary_ipv4' && <><PrimaryIpv4Summary quote={request.quote} unavailableReason={addressUnavailable} /><PrimaryIpv4Warning /></>}
       {request.action === 'resize' && request.resizePreview && <ResizeEffects preview={request.resizePreview} />}
       {request.action === 'rebuild' && request.imageLabel && <p>سیستم‌عامل مقصد <bdi>{request.imageLabel}</bdi></p>}
     </DestructiveConfirmation>}
-    {emailPending && (request?.action === 'reset_password' || request?.action === 'delete' && tab === 'settings') &&
+    {emailPending && (request?.action === 'reset_password' || request?.action === 'delete' && overview) &&
       <OperationEmail intent={{ action: request.action, key: key.current, payload: { serverId: server.id, hostname: server.name } }}
         execute={confirm} close={() => { setEmailPending(false); setRequest(null) }}>
         <p>{actionLabels[request.action]} · <bdi>{server.name}</bdi></p>
-        {request.action === 'delete' && <p className="server-danger-note">داده‌های سرور برای همیشه حذف می‌شوند.</p>}
+        {request.action === 'delete' && <p className="server-danger-note">با حذف سرور «<bdi>{server.name}</bdi>»، داده‌های روی دیسک آن برای همیشه پاک می‌شوند.</p>}
       </OperationEmail>}
+    {resetReceipt?.serverId === server.id && <OneTimePassword key={resetReceipt.operation.id} automatic
+      server={server.operations.some(operation => operation.id === resetReceipt.operation.id) ? server : { ...server, operations: [resetReceipt.operation, ...server.operations] }}
+      operationId={resetReceipt.operation.id} onClose={() => { setResetReceipt(null); refresh() }} />}
     {secretOperation && <OneTimePassword server={server} operationId={secretOperation} onClose={() => { setSecretOperation(null); refresh() }} />}
   </div>
 }
@@ -248,11 +260,15 @@ function ServerOverview({ server }: { server: ServerDetail }) {
   const entries = [['شناسه Hetzner / پروژه مالک', server.providerIdentity], ['نوع سرور / سیستم‌عامل', [f?.serverType || server.serverType, f?.image || server.os].filter(Boolean).join(' / ')], ['تاریخ ایجاد', recordedAt ? formatFaDateTime(recordedAt) : missing], ['موقعیت دیتاسنتر', f?.location || server.datacenter], ['وضعیت برق', historical ? 'حذف‌شده' : server.providerState === 'active' ? 'روشن' : server.providerState === 'suspended' ? 'خاموش' : missing], ['دورهٔ محاسبهٔ مصرف', f?.trafficPeriod || 'ارائه‌دهنده دورهٔ مصرف را در این پاسخ اعلام نکرده است.']]
   return <>{(historical || !server.providerAvailable) && <p className="server-notice">مشخصات تاریخی / آخرین اطلاعات ثبت‌شدهٔ سرور نمایش داده می‌شود؛ این مشخصات، دادهٔ زندهٔ مانیتورینگ نیست.</p>}
     <div className="server-metric-grid"><ServerResourceMetricCard label="پردازنده" value={cpu} /><ServerResourceMetricCard label="حافظه رم" value={ram} /><ServerResourceMetricCard label="دیسک" value={disk} /><ServerResourceMetricCard label="ترافیک خروجی" value={trafficUsage(f?.outgoingTrafficBytes)} /></div>
-    <div className="server-detail-columns"><Card><h2>اطلاعات فنی</h2><dl className="server-facts">{entries.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><bdi>{value || missing}</bdi></dd></div>)}</dl></Card>
+    <div className="server-detail-columns"><Card><h2>اطلاعات فنی</h2><dl className="server-facts">{entries.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><bdi>{value || missing}</bdi></dd></div>)}</dl>
+        {!historical && <p className="server-notice">وضعیت برق از ارائه‌دهنده دریافت می‌شود. برای بررسی دسترسی SSH، آدرس و پورت تب «سیستم‌عامل و دسترسی» را از شبکهٔ خودتان امتحان کنید. در صورت اختلال، زمان، مسیر اتصال و متن خطا را در <LinkButton to="/tickets" size="sm" variant="secondary">تیکت پشتیبانی</LinkButton> بفرستید.</p>}
+      </Card>
       <Card><h2>صورت‌حساب و کیف پول</h2><div className="storefront-dual-prices">{['hourly', 'monthly'].map(period => <p key={period}>قیمت {period === 'hourly' ? 'ساعتی' : 'ماهانه'} فعلی (مقایسه): {amount(b.comparisonPrices?.find(p => p.period === period)?.totalRial ?? null)} / {period === 'hourly' ? 'ساعت' : 'ماه'}</p>)}</div><p>قیمت دورهٔ پرداخت‌شده تا پایان همان دوره ثابت است؛ تعرفهٔ مقایسه مبلغ برداشت قبلی را تغییر نمی‌دهد.</p><dl className="server-facts"><div><dt>قیمت مشتری</dt><dd>{amount(b.customerPriceRial)} / {periodLabels[b.period ?? ''] ?? missing}</dd></div><div><dt>اشتراک</dt><dd>{b.state === 'active' ? 'فعال' : b.state === 'suspended' ? 'تعلیق' : b.state === 'cancelled' || b.state === 'expired' ? 'پایان‌یافته' : missing}</dd></div><div><dt>تمدید بعدی</dt><dd>{renewalEnded ? 'تمدید نمی‌شود' : b.nextInvoiceAt ? formatFaDateTime(b.nextInvoiceAt) : missing}</dd></div></dl>
         {b.providerQuotedRate && <p className="server-muted">نرخ خرید ثبت‌شدهٔ ارائه‌دهنده، جدا از قیمت مشتری: {new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 8 }).format(b.providerQuotedRate.amountCents / 100)} {b.providerQuotedRate.currency} / {periodLabels[b.providerQuotedRate.period] ?? b.providerQuotedRate.period}</p>}
         {b.trafficOverage !== undefined && <HetznerTraffic className="server-muted" includedBytes={b.includedTrafficBytes ?? server.facts?.includedTrafficBytes} overage={b.trafficOverage} />}
-        <p className="server-notice">خاموش‌کردن VM هزینهٔ Hetzner را متوقف نمی‌کند؛ حذف کامل و تأیید آن لازم است.</p></Card></div></>
+        <ServerBillingTerminationState server={server} />
+        {server.purchaseInvoiceId && <LinkButton size="sm" variant="secondary" to={'/invoices?invoice=' + encodeURIComponent(server.purchaseInvoiceId)}>مشاهدهٔ فاکتور خرید</LinkButton>}
+      </Card></div></>
 }
 function ServerMonitoring({ server }: { server: ServerDetail }) {
   if (server.lifecycle === 'terminated' || server.providerState === 'terminated') return <Card><h2>مانیتورینگ سرور</h2><p>این سرور حذف شده است؛ مانیتورینگ زنده در دسترس نیست.</p></Card>
@@ -263,7 +279,8 @@ function LiveServerMonitoring({ server }: { server: ServerDetail }) {
   const [window, setWindow] = useState('1h'), metrics = useApiQuery(() => getServerMetrics(server.id, window), [server.id, window])
   const group = (prefix: string, unit?: string) => Object.fromEntries(Object.entries(metrics.data?.series ?? {}).filter(([key]) => key.startsWith(prefix) && (!unit || key.includes(`.${unit === 'bytes' ? 'bandwidth' : unit}.`))))
   return <><div className="server-window-filter"><Select label="بازهٔ زمانی" value={window} onChange={event => setWindow(event.target.value)}><option value="1h">یک ساعت</option><option value="6h">شش ساعت</option><option value="24h">۲۴ ساعت</option></Select><Button variant="secondary" disabled={metrics.loading} onClick={metrics.refetch}>دریافت مجدد</Button></div>
-    {metrics.loading ? <LoadingState label="دریافت دادهٔ مانیتورینگ…" /> : metrics.error ? <QueryError message={metrics.error} onRetry={metrics.refetch} /> : <div className="server-chart-grid"><MetricChart title="CPU (%)" unit="%" series={group('cpu')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Network (bytes/s)" unit="bytes/s" series={group('network.', 'bytes')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Network (packets/s)" unit="packets/s" series={group('network.', 'pps')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Disk I/O (bytes/s)" unit="bytes/s" series={group('disk.', 'bandwidth')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Disk I/O (operations/s)" unit="operations/s" series={group('disk.', 'iops')} metrics={metrics.data} timezone={user?.timezone} /><Card><h3>سهمیهٔ ترافیک</h3><p>مصرف خروجی: {trafficUsage(server.facts?.outgoingTrafficBytes)}</p><p>سهمیهٔ اعلام‌شده: {formatPanelTrafficTb(server.facts?.includedTrafficBytes ?? server.billing.includedTrafficBytes)}</p><p className="server-muted">{server.facts?.trafficPeriod || 'دورهٔ مصرف از API ارائه نشده است.'}</p></Card></div>}
+    {metrics.data && !metrics.loading && !metrics.error && <p>بازهٔ نمونه‌ها از {formatFaDateTime(metrics.data.start, user?.timezone)} تا {formatFaDateTime(metrics.data.end, user?.timezone)} · {user?.timezone || 'به وقت ایران'}</p>}
+    {metrics.loading ? <LoadingState label="دریافت دادهٔ مانیتورینگ…" /> : metrics.error ? <QueryError message={metrics.error} onRetry={metrics.refetch} /> : <div className="server-chart-grid"><MetricChart title="مصرف پردازنده" unit="%" series={group('cpu')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="نرخ انتقال دادهٔ شبکه" unit="bytes/s" series={group('network.', 'bytes')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="نرخ بسته‌های شبکه" unit="packets/s" series={group('network.', 'pps')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="نرخ خواندن و نوشتن دیسک" unit="bytes/s" series={group('disk.', 'bandwidth')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="نرخ عملیات دیسک" unit="operations/s" series={group('disk.', 'iops')} metrics={metrics.data} timezone={user?.timezone} /><Card><h3>سهمیهٔ ترافیک</h3><p>مصرف خروجی: {trafficUsage(server.facts?.outgoingTrafficBytes)}</p><p>سهمیهٔ اعلام‌شده: {formatPanelTrafficTb(server.facts?.includedTrafficBytes ?? server.billing.includedTrafficBytes)}</p><p className="server-muted">{server.facts?.trafficPeriod || 'دورهٔ مصرف از API ارائه نشده است.'}</p></Card></div>}
   </>
 }
 function ServerResize({ server, disabled, recovery, checking, recheck, openOperations, ask }: {
@@ -314,7 +331,7 @@ function ResizeForm({ server, disabled, ask }: { server: ServerDetail; disabled:
     </Card></>
 }
 function ServerStorage({ server }: { server: ServerDetail }) {
-  return <><p className="server-notice">{server.capabilities.unavailableReason}</p><div className="server-detail-columns"><Card><h2>اسنپ‌شات‌ها و بکاپ‌ها</h2><p>ساخت و بازیابی Snapshot با تعرفه و مالکیت مستقل هنوز در این فروشگاه فعال نیست.</p><p>بکاپ ارائه‌دهنده: {server.facts?.backupWindow || 'وضعیت فعال اعلام نشده است'}</p></Card><Card><h2>Volumeهای متصل</h2>{server.facts ? server.facts.volumes.length ? server.facts.volumes.map(id => <p key={id}>Volume ID: <bdi>{id}</bdi></p>) : <p>Volume متصلی گزارش نشده است.</p> : <p>{missing}</p>}<p>منابع مستقل ممکن است پس از حذف VM باقی بمانند.</p></Card></div></>
+  return <div className="server-detail-columns"><Card><h2>پشتیبان‌گیری</h2><h3>تصویر لحظه‌ای سرور (Snapshot)</h3><p>تصویری از دیسک در یک لحظه برای بازیابی بعدی. ساخت و بازیابی در این پنل در دسترس نیست.</p><h3>نسخهٔ پشتیبان (Backup)</h3><p>زمان پشتیبان‌گیری دوره‌ای ارائه‌دهنده: {server.facts?.backupWindow || 'گزارش نشده'}</p></Card><Card><h2>دیسک جانبی (Volume)</h2><p>فضای ذخیره‌سازی جداگانه. فهرست دیسک‌های متصل به این سرور را می‌بینید.</p>{server.facts ? server.facts.volumes.length ? server.facts.volumes.map(id => <p key={id}>شناسهٔ دیسک <bdi>{id}</bdi></p>) : <p>دیسک جانبی متصل گزارش نشده است.</p> : <p>{missing}</p>}<p>منابع مستقل ممکن است پس از حذف سرور باقی بمانند.</p></Card></div>
 }
 function ServerNetwork({ server, disabled, ask, reveal }: { server: ServerDetail; disabled: boolean; ask: (action: ManagementAction, input?: Record<string, unknown>) => void; reveal: (id: string) => void }) {
   const f = server.facts
@@ -322,9 +339,9 @@ function ServerNetwork({ server, disabled, ask, reveal }: { server: ServerDetail
   return <div className="server-detail-columns"><Card><h2>شبکه و آدرس‌ها</h2><dl className="server-ip-list"><div><dt>IPv4</dt><dd><CopyableIp value={f?.ipv4 ?? server.ip} unavailableReason={addressUnavailable} /></dd></div><div><dt>IPv6</dt><dd><CopyableIp value={f?.ipv6 ?? server.ipv6} unavailableReason={addressUnavailable} /></dd></div>
     {!addressUnavailable && f?.privateNetworks.map(network => <div key={network.id}><dt>شبکهٔ خصوصی {network.id}</dt><dd><CopyableIp value={network.ip} /></dd></div>)}</dl>
     <dl className="server-facts"><div><dt>شناسه‌های Floating IP</dt><dd>{f ? f.floatingIps.join('، ') || 'گزارش نشده' : missing}</dd></div></dl><p className="server-muted">تغییر شبکه و منابع مشترک پروژه بدون اثبات مالکیت اختصاصی مجاز نیست.</p></Card>
-    <Card><h2>Firewall، Rescue و حفاظت</h2>{f?.firewalls.map(firewall => <p key={firewall.id}>Firewall ID: {firewall.id} · {firewall.status}</p>)}<p>Rescue: {f?.rescueEnabled == null ? missing : f.rescueEnabled ? 'فعال' : 'غیرفعال'}</p>
-      <div className="server-inline-actions"><Button variant="secondary" disabled={disabled || f?.rescueEnabled == null} onClick={() => ask(f?.rescueEnabled ? 'disable_rescue' : 'enable_rescue')}>{f?.rescueEnabled ? 'غیرفعال‌سازی Rescue' : 'فعال‌سازی Rescue'}</Button><Button variant="secondary" disabled={disabled || !f?.isoId} onClick={() => ask('detach_iso')}>قطع ISO متصل</Button></div>
+    <Card><h2>دیوارهٔ آتش، بازیابی و حفاظت</h2><p>حالت بازیابی (Rescue) برای عیب‌یابی وقتی سیستم‌عامل اصلی بالا نمی‌آید.</p>{f?.firewalls.map(firewall => <p key={firewall.id}>Firewall ID: {firewall.id} · {firewall.status}</p>)}<p>وضعیت بازیابی: {f?.rescueEnabled == null ? missing : f.rescueEnabled ? 'فعال' : 'غیرفعال'}</p>
+      <div className="server-inline-actions"><Button variant="secondary" disabled={disabled || f?.rescueEnabled == null} onClick={() => ask(f?.rescueEnabled ? 'disable_rescue' : 'enable_rescue')}>{f?.rescueEnabled ? 'غیرفعال‌سازی حالت بازیابی' : 'فعال‌سازی حالت بازیابی'}</Button><Button variant="secondary" disabled={disabled || !f?.isoId} onClick={() => ask('detach_iso')}>قطع ISO متصل</Button></div>
       <ServerCredentialList server={server} reveal={reveal} rescueOnly /><p>انتخاب و اتصال ISO جدید در این پروژه فعال نیست.</p>
-      {f?.protection && <><p>حفاظت حذف: {f.protection.delete ? 'فعال' : 'غیرفعال'} · حفاظت Rebuild: {f.protection.rebuild ? 'فعال' : 'غیرفعال'}</p><div className="server-inline-actions"><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: !f.protection!.delete, rebuild: f.protection!.rebuild })}>تغییر حفاظت حذف</Button><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: f.protection!.delete, rebuild: !f.protection!.rebuild })}>تغییر حفاظت Rebuild</Button></div></>}
+      {f?.protection && <><p>حفاظت در برابر حذف: {f.protection.delete ? 'فعال' : 'غیرفعال'} · حفاظت در برابر نصب مجدد: {f.protection.rebuild ? 'فعال' : 'غیرفعال'}</p><div className="server-inline-actions"><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: !f.protection!.delete, rebuild: f.protection!.rebuild })}>تغییر حفاظت حذف</Button><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: f.protection!.delete, rebuild: !f.protection!.rebuild })}>تغییر حفاظت Rebuild</Button></div></>}
     </Card></div>
 }

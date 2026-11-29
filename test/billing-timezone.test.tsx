@@ -11,6 +11,7 @@ vi.mock('../src/components/ui/WalletRecharge', () => ({ WalletRecharge: () => nu
 vi.mock('../src/lib/platformClient', () => ({ getIntegrationStatus: async () => ({ enabled: false }) }))
 const posted = '2026-11-13T23:26:00Z', due = '2026-11-13T23:25:00Z'
 vi.mock('../src/lib/endpoints', () => ({
+  getInvoiceServers: async () => [],
   getWalletSummary: async () => ({ totalBalance: 100, wallets: 1 }), listWallets: async () => [],
   listTransactions: async () => ({ complete: true, rows: [{ id: 'tx-1', description: 'پرداخت خودکار تمدید INV-1', amount: -100, date: posted, scheduledAt: due, status: 'success' }] }),
   listFinancialDocuments: async () => ({ items: [{ id: 'inv-1', number: 'INV-1', description: 'تمدید ساعتی', amount: 100, date: posted, dueAt: due, paidAt: posted, status: 'paid' }] }),
@@ -47,10 +48,12 @@ describe('configured billing dates', () => {
       expect(within(row).getByText(/۰۲:۵۶/).textContent).not.toContain('به وقت ایران')
       expect(within(row).getByText(/۰۲:۵۵/).closest('details')?.open).toBe(false)
     } else {
-      expect(within(row).getAllByText(/۰۲:۵۶.*به وقت ایران/).length).toBeGreaterThan(0)
-      expect(within(row).getByText(/۰۲:۵۵.*به وقت ایران/)).toBeTruthy()
+      expect(screen.getByRole('columnheader', { name: 'صدور · به وقت ایران' })).toBeTruthy()
+      expect(within(row).getByText(/۰۲:۵۶/).textContent).not.toContain('به وقت ایران')
+      expect(within(row).queryByText(/۰۲:۵۵/)).toBeNull()
+      expect(within(row).getByRole('link', { name: /مشاهدهٔ فاکتور/ })).toBeTruthy()
     }
-    expect(row.textContent).toContain('سررسید:')
+    if (wallet) expect(row.textContent).toContain('سررسید:')
     expect(row.textContent).not.toContain(posted)
   })
   it('renders another account timezone in the wallet', async () => {

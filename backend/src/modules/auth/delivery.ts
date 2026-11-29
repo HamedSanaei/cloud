@@ -151,7 +151,9 @@ async function sendSmsFrom(recipient: string, message: string, sender: string, s
     // exception: SOAP faults may echo the entire authenticated request.
     createLogger('sms-delivery').warn({ ...diagnostics, senderRoute, ...smsSegments(message) }, 'ParsGreen delivery failed')
     if (error instanceof ProviderPermanentError) throw error
-    if (diagnostics.reason === 'transport_failure' || diagnostics.providerResult === null || diagnostics.acceptedCount === null) throw new ProviderUnknownError('ارسال پیامک ناموفق بود؛ وضعیت پذیرش نامشخص است')
+    if (diagnostics.reason === 'transport_failure' || diagnostics.providerResult === null || diagnostics.acceptedCount !== 0) {
+      throw new ProviderUnknownError('ارسال پیامک ناموفق بود؛ وضعیت پذیرش نامشخص است')
+    }
     throw new ProviderRetryableError('ارسال پیامک ناموفق بود؛ کمی بعد دوباره تلاش کنید')
   }
 }
