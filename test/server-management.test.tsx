@@ -160,7 +160,7 @@ describe('customer server management UI', () => {
     expect(rebuild.getAttribute('aria-label')).toContain(formatFaDateTime(detail.operations[0].createdAt))
     expect(rescue.getAttribute('aria-label')).toContain(formatFaDateTime(detail.operations[1].createdAt))
     expect(requests.some(request => request.path.includes('/credentials/claim'))).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'کنسول' }))
+    fireEvent.click(screen.getByRole('button', { name: 'امکانات پیشرفته' }))
     fireEvent.click(await screen.findByRole('button', { name: 'شبکه، حفاظت و بازیابی' }))
     expect(await screen.findByRole('button', { name: /دریافت امن رمز Rescue.*rescue-83/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /دریافت امن رمز — نصب مجدد/ })).toBeNull()
