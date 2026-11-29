@@ -16,7 +16,7 @@ export class HetznerApiError extends ProviderPermanentError {
 export class HetznerClient {
   constructor(private readonly baseUrl: string, private readonly token: string, private readonly fetcher: typeof fetch) {}
 
-  async request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: ApiObject): Promise<ApiObject> {
+  async request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: ApiObject, timeoutMs = 30_000): Promise<ApiObject> {
     let response: Response
     let payload: unknown
     try {
@@ -24,7 +24,7 @@ export class HetznerClient {
         method,
         headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
         ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(timeoutMs),
         redirect: 'error',
       })
       if (method === 'DELETE' && response.status === 204) return {}
@@ -32,10 +32,12 @@ export class HetznerClient {
     } catch (error) {
       if (error instanceof OutboundError) {
         if (method !== 'GET') throw new ProviderUnknownError('ارتباط با هتزنر برقرار نشد و نتیجهٔ عملیات نامشخص است. ابتدا وضعیت عملیات را بررسی کنید.')
-        throw new ProviderRetryableError('ارتباط با هتزنر برقرار نشد. کمی بعد دوباره تلاش کنید.')
+        throw new ProviderRetryableError('ارتباط با هتزنر برقرار نشد. کمی بعد دوباره تلاش کنید.', { failure: error.category })
       }
       if (method !== 'GET') throw new ProviderUnknownError('Hetzner mutation outcome is unknown; do not dispatch again')
-      throw new ProviderRetryableError('Hetzner read request is unavailable')
+      throw new ProviderRetryableError('Hetzner read request is unavailable', {
+        failure: error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name) ? 'timeout' : 'network',
+      })
     }
     const data = object(payload)
     if (!response.ok) {

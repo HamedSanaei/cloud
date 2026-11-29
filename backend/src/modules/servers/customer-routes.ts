@@ -3,6 +3,8 @@ import { and, desc, eq, gt, inArray, isNull, isNotNull, sql } from 'drizzle-orm'
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import type { AppContext } from '../../app.js'
+import type { DbClient } from '../../db/index.js'
+import { setTimeout } from 'node:timers/promises'
 import { idempotencyKeys, providerOperations, serverSecrets } from '../../db/schema.js'
 import { authorizeOperation } from '../auth/operation-email.js'
 import { parse } from '../../http/validate.js'
@@ -17,8 +19,12 @@ import type { CustomerProvider, ServerAccessBlock, ServerAccessEligibility } fro
 import { HetznerApiError } from '../providers/hetzner/client.js'
 import { customerProvider, findBlockingManagementOperation, isOrphanedPowerOperation, managementBlock, managementConflict, managementDto, reconcileCustomerOperation, requestManagement } from './management.js'
 import { inspectLegacyPowerOperation, reconcileReceiptlessPowerOffWithoutProviderAction } from './power-reconciliation.js'
-import { getServerForUser } from './service.js'
+import { getServerForUser, saveRetrievedServerSnapshot } from './service.js'
+import { recordEvent } from '../system/events.js'
+import { quotedHetznerTraffic } from '../pricing/hetzner-traffic.js'
+import { isTrafficByteCount } from '../../contracts/home-tariffs.js'
 import { claimServerPassword } from './secrets.js'
+import { retryServerActivationEmail, serverActivationEmailStatus } from './activation-email.js'
 import { quotePrimaryIpv4, replacePrimaryIpv4, requestPrimaryIpv4 } from './primary-ip-request.js'
 import { advancePrimaryIpv4, primaryIpv4Result } from './primary-ip-operation.js'
 
@@ -32,12 +38,35 @@ const actionInput = z.discriminatedUnion('action', [
   z.object({ action: z.literal('attach_iso'), iso: numericId, ...acknowledgement }).strict(),
   z.object({ action: z.literal('change_protection'), delete: z.boolean(), rebuild: z.boolean(), ...acknowledgement }).strict(),
 ])
-const cache = new Map<string, { expiresAt: number; value: Promise<ProviderServerView> }>()
-async function liveView(server: Awaited<ReturnType<typeof getServerForUser>>, manager: CustomerProvider, fresh: boolean) {
+type ProviderIssue = 'access_denied' | 'not_found' | 'rate_limited' | 'provider_error' | 'timeout' | 'network'
+function providerIssue(error: unknown): ProviderIssue {
+  if (error instanceof HetznerApiError && error.httpStatus === 404) return 'not_found'
+  if (error instanceof ProviderPermanentError || error instanceof ProviderUnknownError) return 'access_denied'
+  const details = error instanceof ProviderRetryableError ? error.details as { httpStatus?: number; failure?: string } : undefined
+  if (details?.httpStatus === 429) return 'rate_limited'
+  if (details?.httpStatus && details.httpStatus >= 500) return 'provider_error'
+  if (details?.failure === 'timeout' || details?.httpStatus === 408) return 'timeout'
+  return 'network'
+}
+type LiveFacts = { view: ProviderServerView; observedAt: Date }
+const cache = new Map<string, { expiresAt: number; value: Promise<LiveFacts> }>()
+async function liveView(db: DbClient, server: Awaited<ReturnType<typeof getServerForUser>>, manager: CustomerProvider, fresh: boolean) {
   const key = `${server.id}:${server.providerServerId}:${server.status}`, prior = cache.get(key)
   if (!fresh && prior && prior.expiresAt > Date.now()) return prior.value
   if (cache.size >= 200) cache.delete(cache.keys().next().value!)
-  const value = manager.inspect(server.providerServerId!)
+  const value = (async () => {
+    const observedAt = new Date()
+    let view
+    try { view = await manager.inspect(server.providerServerId!, 3500) }
+    catch (error) {
+      if (!(error instanceof ProviderRetryableError) || providerIssue(error) === 'rate_limited') throw error
+      await setTimeout(150)
+      view = await manager.inspect(server.providerServerId!, 3500)
+    }
+    try { await saveRetrievedServerSnapshot(db, server, view, observedAt) }
+    catch { recordEvent('server.snapshot_write_failed', 'warn', 'servers', { serverId: server.id }) }
+    return { view, observedAt }
+  })()
   cache.set(key, { value, expiresAt: Date.now() + 15000 })
   try { return await value } catch (error) { if (cache.get(key)?.value === value) cache.delete(key); throw error }
 }
@@ -56,17 +85,23 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       else if (error instanceof NotFoundError || error instanceof ValidationError) providerBlock = 'unsupported'
       else throw error
     }
-    let view: ProviderServerView | null = null
+    let live: LiveFacts | null = null
+    let issue: ProviderIssue | null = null
     if (manager && !server.terminatedAt && server.status !== 'terminated') {
       try {
-        view = await liveView(server, manager, refresh === '1')
-        if (view.ipv4 && server.ipv4 && view.ipv4 !== server.ipv4 && !await blocking) view = await liveView(server, manager, true)
+        live = await liveView(db, server, manager, refresh === '1')
       } catch (error) {
-        const accessDenied = error instanceof HetznerApiError ? [401, 403, 404].includes(error.httpStatus) : error instanceof ProviderPermanentError
-        providerBlock = accessDenied ? 'provider_access_denied' : 'provider_unavailable'
+        issue = providerIssue(error)
+        providerBlock = ['access_denied', 'not_found'].includes(issue) ? 'provider_access_denied' : 'provider_unavailable'
+        recordEvent('server.live_view_failed', 'warn', 'servers', { serverId: server.id, category: issue })
       }
     }
-    const meta = view?.metadata ?? {}, order = await db.query.orders.findFirst({ where: t => eq(t.id, server.orderId) })
+    const view = live?.view ?? null
+    const saved = !view && !!issue && server.provider === 'hetzner' && !server.terminatedAt && server.status !== 'terminated' &&
+      !!server.activatedAt && !!server.lastSyncedAt &&
+      issue !== 'access_denied' && issue !== 'not_found'
+    const meta = view?.metadata ?? (saved ? server.providerMetadata as ProviderServerView['metadata'] : null) ?? {}
+    const order = await db.query.orders.findFirst({ where: t => eq(t.id, server.orderId) })
     const [subscription, quote, history, blockingOperation] = await Promise.all([
       server.subscriptionId ? db.query.subscriptions.findFirst({ where: t => and(eq(t.id, server.subscriptionId!), eq(t.userId, user.id)) }) : undefined,
       order?.quoteId ? db.query.quotes.findFirst({ where: t => and(eq(t.id, order.quoteId!), eq(t.userId, user.id)) }) : undefined,
@@ -75,6 +110,8 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     ])
     const resizeQuoteId = (history.find(op => op.action === 'resize' && op.status === 'succeeded')?.requestMetadata as { input?: { quoteId?: string } } | undefined)?.input?.quoteId
     const currentQuote = resizeQuoteId ? await db.query.quotes.findFirst({ where: t => and(eq(t.id, resizeQuoteId), eq(t.userId, user.id)) }) : quote
+    const includedTrafficBytes = quotedHetznerTraffic(quote?.pricingSnapshot) ??
+      (isTrafficByteCount(meta.includedTrafficBytes) ? meta.includedTrafficBytes : null)
     let retailOffer: Awaited<ReturnType<typeof getStorefront>>['offers'][number] | undefined
     try { retailOffer = (await getStorefront(db, false, server.provider)).offers.find(offer => offer.id === currentQuote?.productId) } catch { /* Current pricing is optional for existing servers. */ }
     const operations = blockingOperation && !history.some(op => op.id === blockingOperation.id) ? [...history, blockingOperation] : history
@@ -96,14 +133,22 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     const fleet = await loadFundingFleet(db, user.id)
     return { data: { ...serverToDto(server, serverPowerPolicy(server, fleet)), lifecycle: server.terminationState ?? (server.activatedAt ? 'ready' : 'provisioning'),
       providerAvailable: !!view, providerIdentity: server.providerServerId, providerState: view?.state ?? (server.terminatedAt ? 'terminated' : null),
-      facts: view ? { hostname: view.hostname ?? null, vcpu: view.vcpu ?? null, memoryMb: view.memoryMb ?? null, diskGb: view.diskGb ?? null,
-        ipv4: blockingOperation?.action === replacePrimaryIpv4 ? server.ipv4 : view.ipv4 ?? null, ipv6: view.ipv6 ?? null, createdAt: meta.createdAt ?? null, location: meta.location ?? null, serverType: meta.serverType ?? null,
-        image: meta.operatingSystem ?? null, imageId: meta.imageId ?? null, outgoingTrafficBytes: meta.outgoingTrafficBytes ?? null, includedTrafficBytes: meta.includedTrafficBytes ?? null,
+      factsSource: live ? 'live' : saved ? 'snapshot' : null,
+      factsObservedAt: (live?.observedAt ?? (saved ? server.lastSyncedAt : null))?.toISOString() ?? null,
+      providerIssue: issue,
+      facts: view || saved ? { hostname: view?.hostname ?? (saved ? server.hostname : null),
+        vcpu: view?.vcpu ?? (saved ? server.vcpu || null : null), memoryMb: view?.memoryMb ?? (saved ? server.memoryMb || null : null),
+        diskGb: view?.diskGb ?? (saved ? server.diskGb || null : null),
+        ipv4: saved || blockingOperation?.action === replacePrimaryIpv4 ? server.ipv4 : view?.ipv4 ?? null,
+        ipv6: view?.ipv6 ?? (saved ? server.ipv6 : null), createdAt: meta.createdAt ?? null, location: meta.location ?? (saved ? server.providerLocation : null),
+        serverType: meta.serverType ?? (saved ? server.providerProductId.split(':')[0] : null),
+        image: meta.operatingSystem ?? (saved ? server.operatingSystem || null : null), imageId: meta.imageId ?? null,
+        outgoingTrafficBytes: meta.outgoingTrafficBytes ?? null, includedTrafficBytes,
         trafficPeriod: null, protection: meta.protection ?? null, rescueEnabled: meta.rescueEnabled ?? null, isoId: meta.isoId ?? null,
         backupWindow: meta.backupWindow ?? null, volumes: meta.volumes ?? [], privateNetworks: meta.privateNetworks ?? [], firewalls: meta.firewalls ?? [], floatingIps: meta.floatingIps ?? [] } : null,
       billing: { subscriptionId: subscription?.id ?? null, state: subscription?.status ?? null, period: subscription?.billingInterval ?? order?.billingInterval ?? null,
         comparisonPrices: retailOffer?.prices ?? [], ...(server.provider === 'hetzner' ? {
-          includedTrafficBytes: meta.includedTrafficBytes ?? retailOffer?.includedTrafficBytes ?? null,
+          includedTrafficBytes,
           trafficOverage: retailOffer?.trafficOverage ?? null,
         } : {}),
         customerPriceRial: subscription?.priceRial ?? order?.totalRial ?? null, nextInvoiceAt: subscription?.nextInvoiceAt.toISOString() ?? null,
@@ -117,8 +162,15 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       consoleBlock: commonBlock ?? (hasBrowserSession(request) ? null : 'browser_session_required'),
       primaryIpv4: await quotePrimaryIpv4(db, server, view, !!commonBlock || !manager?.primaryIpv4, fleet),
       operations: operations.map(op => ({ ...managementDto(op), ...(op.action === replacePrimaryIpv4 ? { primaryIpv4: primaryIpv4Result(op) } : {}) })), credentials,
+      ...(server.provider === 'hetzner' ? { activationEmail: await serverActivationEmailStatus(db, server.id) } : {}),
       ...(initialPassword ? { initialPasswordOperationId: initialPassword.id } : {}),
     } }
+  })
+  app.post('/servers/:id/activation-email/retry', { config: { rateLimit: { max: 2, timeWindow: '1 hour' } } }, async (request, reply) => {
+    const user = requireUser(request), { id } = parse(params, request.params)
+    const server = await getServerForUser(db, user.id, id)
+    await retryServerActivationEmail(db, server)
+    return reply.status(202).send({ data: { queued: true } })
   })
   app.post('/servers/:id/management/operations/:operationId/recheck', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => {
     const user = requireUser(request)
@@ -166,7 +218,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
   app.get('/servers/:id/resize-options', async request => {
     const user = requireUser(request), { id } = parse(params, request.params), server = await getServerForUser(db, user.id, id)
     const manager = customerProvider(server)
-    const view = await liveView(server, manager, false)
+    const { view } = await liveView(db, server, manager, false)
     const options = (await manager.resizeOptions(server.providerServerId!)).filter(option => option.available &&
       option.type !== view.metadata?.serverType && option.diskGb >= (view.diskGb ?? Infinity) && option.storageType === view.metadata?.storageType)
     const offers = await db.query.providerProducts.findMany({ where: t => and(eq(t.provider, server.provider), eq(t.enabled, true), eq(t.available, true)) })

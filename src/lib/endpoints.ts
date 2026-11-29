@@ -325,8 +325,8 @@ export async function getProfile(): Promise<Profile | null> {
   return unwrapOne<Profile | null>(payload, null)
 }
 
-export async function updateProfile(payload: Profile): Promise<Profile> {
-  return unwrapOne(await apiPut<Profile | { data: Profile }>('/profile', payload), payload)
+export async function updateProfile(payload: Omit<Profile, 'mobile'>): Promise<Profile> {
+  return unwrapOne(await apiPut<Profile | { data: Profile }>('/profile', payload), { mobile: '', ...payload })
 }
 
 export async function verifyNationalCode(payload: { nationalCode: string; mobile: string }): Promise<void> {

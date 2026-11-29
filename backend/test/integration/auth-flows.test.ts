@@ -28,6 +28,34 @@ describe.skipIf(skip)('site-wide single-step sign-in (integration)', () => {
     await ctx?.close()
   })
 
+  it('adds a phone with session-bound SMS proof and rejects competing accounts and bypass attempts', async () => {
+    const mobile = '+989128880133'
+    const accounts = await Promise.all(['phone-profile-a@fixture.test', 'phone-profile-b@fixture.test'].map(async email => {
+      const user = await registerUser(ctx.db, { email, password: 'SafePassword123!' })
+      const session = await createSession(ctx.db, user.id, {})
+      return { user, headers: { authorization: `Bearer ${session.token}` } }
+    }))
+    const post = (owner: typeof accounts[number], path: string, payload: object) =>
+      app.inject({ method: 'POST', url: `/api/auth/account-phone/${path}`, headers: owner.headers, payload })
+    expect((await app.inject({ method: 'PUT', url: '/api/profile', payload: { mobile }, headers: accounts[0]!.headers })).statusCode).toBe(422)
+    const first = await Promise.all(accounts.map(account => post(account, 'start', { mobile })))
+    expect(first.map(response => response.statusCode).sort()).toEqual([202, 429])
+    const winner = first.findIndex(response => response.statusCode === 202)
+    const owner = accounts[winner]!, other = accounts[1 - winner]!
+    const routeData = first[winner]!.json().data as { token: string; developmentCode: string }
+    const proof = { token: routeData.token, code: routeData.developmentCode }
+    expect((await post(other, 'verify', proof)).statusCode).toBe(403)
+    expect((await post(owner, 'verify', { ...proof, code: proof.code === '000000' ? '000001' : '000000' })).statusCode).toBe(400)
+    expect((await app.inject({ url: '/api/profile', headers: owner.headers })).json().data).toMatchObject({ mobile: '', mobileVerified: false })
+    await ctx.db.update(authChallenges).set({ expiresAt: new Date(0) }).where(eq(authChallenges.userId, owner.user.id))
+    expect((await post(owner, 'verify', proof)).statusCode).toBe(410)
+    const second = (await post(owner, 'start', { mobile: '09128880133' })).json().data
+    const results = await Promise.all([1, 2].map(() => post(owner, 'verify', { token: second.token, code: second.developmentCode })))
+    expect(results.map(response => response.statusCode).sort()).toEqual([200, 400])
+    expect((await app.inject({ url: '/api/profile', headers: owner.headers })).json().data).toMatchObject({ mobile, mobileVerified: true })
+    expect((await post(other, 'start', { mobile })).statusCode).toBe(409)
+  })
+
   it('keeps email verification for signup but signs in immediately with a correct password', async () => {
     const start = await app.inject({ method: 'POST', url: '/api/v1/auth/register/start', payload: { email: 'otp@test.local', password: 'SafePassword123!' } })
     expect(start.statusCode).toBe(202)

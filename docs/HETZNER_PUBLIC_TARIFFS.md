@@ -38,9 +38,12 @@ retail option is offered.
 The catalog reads `included_traffic` and `price_per_tb_traffic.gross` separately
 from the exact server type, location and project currency. Either field can
 come from the matched row in `/pricing.server_types` when the primary source
-lacks it. The catalog stores the original allowance in bytes. The storefront
-displays it in decimal TB, using 1,000,000,000,000 bytes per TB. The original
-byte allowance and usage evidence are preserved for billing and reporting.
+lacks it. The catalog retains the provider byte value. For example, live API
+rows for CX23 in HEL1, NBG1 and FSN1 returned 21,990,232,555,520 bytes for
+the advertised 20 TB tier. Exact binary half-tier encodings are translated
+to their commercial decimal allowance. Decimal tiers and other byte values
+keep their exact magnitude. The storefront displays the commercial allowance
+in decimal TB, using 1,000,000,000,000 bytes per TB.
 Public traffic prices carry the catalog observation time, FX time and pricing
 rule version. The public API exposes the retail indication and allowance.
 
@@ -51,9 +54,12 @@ regional rate shows an unavailable state. Operators can resync the catalog and
 check location evidence, FX freshness and whether the pricing rule is enabled.
 
 Hetzner measures billable outbound traffic by calendar month and settles
-provider overage in 100 MB blocks. The public per-TB price is an indication,
-and Pars Server does not issue an overage invoice or debit the wallet for it.
-Future consent and settlement are tracked in [#106](https://github.com/HamedSanaei/cloud/issues/106).
+provider overage in 100 MB blocks. The public per-TB price is an indication.
+New quotes preserve both the provider allowance and the commercial allowance.
+Traffic settlement uses the booked commercial allowance and exact outgoing byte
+counters. Orders booked before this policy retain the existing provider
+allowance for settlement. Previously issued invoices and posted wallet entries
+are kept.
 
 After the deployment is approved, allow the scheduled catalog sync to complete
 or run the existing Hetzner catalog sync from the admin panel. Check the latest

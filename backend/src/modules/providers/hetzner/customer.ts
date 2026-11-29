@@ -1,5 +1,4 @@
 import type { CustomerProvider, ManagementAction, ServerActionEvidence } from '../customer.interface.js'
-import type { ProviderServerView } from '../provider.interface.js'
 import { ProviderPermanentError, ProviderUnknownError } from '../../../lib/errors.js'
 import { HetznerApiError, object, type HetznerClient } from './client.js'
 import { createPrimaryIpv4Provider } from './primary-ip.js'
@@ -10,7 +9,7 @@ export const hetznerCommands: Record<ManagementAction, string> = {
   resize: 'change_type', rebuild: 'rebuild', reset_password: 'reset_password', enable_rescue: 'enable_rescue', disable_rescue: 'disable_rescue',
   attach_iso: 'attach_iso', detach_iso: 'detach_iso', change_protection: 'change_protection',
 }
-export function createCustomerProvider(resolve: (id: string) => { id: string; client: HetznerClient }, inspect: (id: string) => Promise<ProviderServerView>): CustomerProvider {
+export function createCustomerProvider(resolve: (id: string) => { id: string; client: HetznerClient }, inspect: CustomerProvider['inspect']): CustomerProvider {
   return {
     inspect,
     primaryIpv4: createPrimaryIpv4Provider(resolve),

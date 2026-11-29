@@ -8,10 +8,10 @@ import { Modal } from './ui/Modal'
 import { EmailSpamHint } from './EmailSpamHint'
 
 export type ActiveEmailChallenge = EmailChallenge & { expires: number; resendAt: number }
-export function EmailCode({ start, submit, cancel, onToken, initialChallenge, onChallenge, children, confirmLabel = 'تأیید کد و ادامه' }: {
+export function EmailCode({ start, submit, cancel, onToken, initialChallenge, onChallenge, children, confirmLabel = 'تأیید کد و ادامه', channel = 'email' }: {
   start: (token?: string) => Promise<EmailChallenge>; submit: (proof: EmailProof) => Promise<void>
   cancel: () => void; onToken?: (token: string) => void; initialChallenge?: ActiveEmailChallenge
-  onChallenge?: (challenge: ActiveEmailChallenge) => void; children?: ReactNode; confirmLabel?: string
+  onChallenge?: (challenge: ActiveEmailChallenge) => void; children?: ReactNode; confirmLabel?: string; channel?: 'email' | 'sms'
 }) {
   const [challenge, setChallenge] = useState<ActiveEmailChallenge | null>(initialChallenge ?? null)
   const [now, setNow] = useState(Date.now), [code, setCode] = useState(''), [busy, setBusy] = useState(false)
@@ -28,7 +28,7 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
     setBusy(true); setError(''); setNeedsEmail(false)
     try { await action() }
     catch (err) {
-      setError(err instanceof Error ? err.message : 'تأیید ایمیل ناموفق بود')
+      setError(err instanceof Error ? err.message : 'تأیید کد ناموفق بود')
       setNeedsEmail(err instanceof ApiError && (err.body as { error?: string })?.error === 'verified_email_required')
     } finally { setBusy(false) }
   }
@@ -46,8 +46,8 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
     {(!challenge || now >= challenge.expires) && children}
     {challenge && <>
       <p>کد به <bdi>{challenge.destination}</bdi> فرستاده شد. {now < challenge.expires ? `${Math.ceil((challenge.expires - now) / 1000).toLocaleString('fa-IR')} ثانیه تا پایان اعتبار` : 'اعتبار کد تمام شده است.'}</p>
-      <EmailSpamHint />
-      <Input label="کد تأیید ایمیل" inputMode="numeric" autoComplete="one-time-code" dir="ltr" maxLength={6} value={code}
+      {channel === 'email' && <EmailSpamHint />}
+      <Input label={channel === 'email' ? 'کد تأیید ایمیل' : 'کد تأیید پیامکی'} inputMode="numeric" autoComplete="one-time-code" dir="ltr" maxLength={6} value={code}
         onChange={event => setCode(toAsciiDigits(event.target.value).replace(/\D/g, ''))} />
     </>}
     {error && <p role="alert">{error}</p>}
@@ -56,7 +56,7 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
       {challenge && <Button type="button" disabled={busy || code.length !== 6 || now >= challenge.expires}
         onClick={() => void perform(() => submit({ token: challenge.token, code }))}>{confirmLabel}</Button>}
       <Button type="button" variant={challenge ? 'secondary' : 'primary'} disabled={busy || !!challenge && now < challenge.resendAt}
-        onClick={() => void send()}>{challenge ? now < challenge.resendAt ? `ارسال دوباره پس از ${Math.ceil((challenge.resendAt - now) / 1000).toLocaleString('fa-IR')} ثانیه` : 'ارسال دوبارهٔ کد' : 'ارسال کد به ایمیل'}</Button>
+        onClick={() => void send()}>{challenge ? now < challenge.resendAt ? `ارسال دوباره پس از ${Math.ceil((challenge.resendAt - now) / 1000).toLocaleString('fa-IR')} ثانیه` : 'ارسال دوبارهٔ کد' : channel === 'email' ? 'ارسال کد به ایمیل' : 'ارسال کد پیامکی'}</Button>
       <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>انصراف</Button>
     </div>
   </div>

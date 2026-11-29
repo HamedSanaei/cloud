@@ -43,13 +43,14 @@ describe('store administration routes and explicit confirmations', () => {
     const user = userEvent.setup()
     await screen.findByRole('option', { name: /operator@example.test/ })
     await user.selectOptions(screen.getByLabelText('حساب مدیر'), serverId)
+    await user.selectOptions(screen.getByLabelText('نقش جدید'), 'super_admin')
     await user.type(screen.getByLabelText('رمز فعلی خودتان'), 'fixture-current-password')
     await user.type(screen.getByLabelText(/کد دومرحله‌ای خودتان/), '012345')
-    await user.click(screen.getByLabelText('اعطای نقش سوپرادمین را تأیید می‌کنم'))
+    await user.click(screen.getByLabelText('تغییر نقش به سوپرادمین با دسترسی کامل را تأیید می‌کنم'))
     await user.click(screen.getByRole('button', { name: 'ثبت تغییر نقش' }))
-    expect(await screen.findByText('نقش مدیر به‌روزرسانی شد.')).toBeTruthy()
+    expect(await screen.findByText('نقش حساب به‌روزرسانی شد.')).toBeTruthy()
     expect(requests.find(request => request.path.endsWith('/admin-roles') && request.method === 'POST')?.body)
-      .toEqual({ id: serverId, role: 'super_admin', password: 'fixture-current-password', totp: '012345', confirm: true })
+      .toEqual({ id: serverId, role: 'super_admin', expectedRole: 'admin', password: 'fixture-current-password', totp: '012345', confirm: true })
   })
   it('renders admin sections even when the merchant encryption key is not configured', async () => {
     encryptionReady = false

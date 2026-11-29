@@ -17,8 +17,10 @@ select the verified active administrator by email. The command records the
 promotion in Audit and refuses to run when an active Super Admin exists.
 Installations with no active admin must first recover an authorized admin account.
 
-An active Super Admin can grant or revoke the role under **تنظیمات فروشگاه → نقش
-مدیران** with their current password, TOTP if enrolled, and explicit confirmation.
+Under **تنظیمات فروشگاه → نقش مدیران**, an active Super Admin can find an
+account by exact email or verified mobile number, review its current role, and
+assign regular, admin, or full Super Admin access. The change requires their
+current password, TOTP if enrolled, and explicit confirmation.
 Every active Super Admin has the same access. A role change invalidates pending
 authorization proofs. The API reads the current role from the database on each
 request. The last active Super Admin cannot be demoted through the panel.

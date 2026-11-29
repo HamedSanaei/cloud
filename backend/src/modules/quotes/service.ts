@@ -8,6 +8,7 @@ import { computePriceSnapshot, fxMaxAgeMs } from '../pricing/service.js'
 import type { ProviderBillingOption, ProviderSlaOption } from '../providers/provider.interface.js'
 import { nativePeriod, retailBilling, type RetailPeriod } from '../pricing/periods.js'
 import { assertProviderPurchaseAllowed } from '../catalog/policy.js'
+import { hetznerTrafficTerms } from '../pricing/hetzner-traffic.js'
 
 export interface CreateQuoteInput {
   userId: string
@@ -63,6 +64,7 @@ export async function createQuote(db: DbClient, input: CreateQuoteInput) {
     providerCurrency: offer.providerCurrency,
     billingOption: retail.pricing,
   })
+  const trafficAllowance = hetznerTrafficTerms(offer, location.code)
 
   const ttlMinutes = getConfig().QUOTE_TTL_MINUTES
   const now = Date.now()
@@ -80,7 +82,7 @@ export async function createQuote(db: DbClient, input: CreateQuoteInput) {
       providerProductId: offer.providerProductId,
       providerCurrency: snapshot.providerCurrency,
       providerAmountCents: snapshot.providerAmountCents,
-      pricingSnapshot: snapshot,
+      pricingSnapshot: { ...snapshot, ...(trafficAllowance ? { trafficAllowance } : {}) },
       fxRate: snapshot.fxRate,
       markupPercent: snapshot.markupPercent,
       markupFixedRial: snapshot.markupFixedRial,

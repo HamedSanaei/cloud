@@ -40,10 +40,14 @@ export const registerUserRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
   app.get('/profile', readProfile)
 
   const update = async (userId: string, input: z.infer<typeof profileSchema>, legal?: z.infer<typeof legalProfileSchema>) => {
-    const mobile = typeof input.mobile === 'string' ? normalizeIranMobile(input.mobile) ?? (input.mobile.trim() || null) : input.mobile
+    const { mobile: entered, ...profile } = input
+    if (entered !== undefined) {
+      const mobile = typeof entered === 'string' ? normalizeIranMobile(entered) ?? (entered.trim() || null) : entered
+      const account = await db.query.users.findFirst({ where: t => eq(t.id, userId), columns: { mobile: true } })
+      if (!account || mobile !== account.mobile) throw new ValidationError('تغییر شمارهٔ همراه نیازمند تأیید پیامکی در پروفایل است.')
+    }
     const [row] = await db.update(users).set({
-      ...input, mobile,
-      mobileVerifiedAt: mobile === undefined ? undefined : sql`case when ${users.mobile} is distinct from ${mobile} then null else ${users.mobileVerifiedAt} end`,
+      ...profile,
       legalProfile: legal && Object.values(legal).some(value => value !== undefined) ? sql`coalesce(${users.legalProfile}, '{}'::jsonb) || ${JSON.stringify(legal)}::jsonb` : undefined,
       updatedAt: new Date(),
     }).where(eq(users.id, userId)).returning()
@@ -101,6 +105,7 @@ function profileDto(row: typeof users.$inferSelect) {
     firstName: row.firstName ?? '',
     lastName: row.lastName ?? '',
     mobile: row.mobile ?? '',
+    mobileVerified: Boolean(row.mobileVerifiedAt),
     nationalCode: row.nationalCode ?? '',
     email: internalEmail(row.email) ? '' : row.email,
     emailVerified: !internalEmail(row.email) && Boolean(row.emailVerifiedAt),

@@ -79,6 +79,7 @@ export function createHetznerProvider(config: HetznerConfig, options: HetznerPro
         ...(typeof object(server.image).name === 'string'
           ? { operatingSystem: clean(String(object(server.image).name)) } : {}),
         ...(typeof object(server.image).id === 'number' ? { imageId: String(object(server.image).id) } : {}),
+        ...(Array.isArray(server.ssh_keys) && server.ssh_keys.length > 0 ? { accessMethod: 'ssh_key' } : {}),
         ...(typeof type.architecture === 'string' ? { architecture: clean(type.architecture) } : {}),
         ...(typeof type.storage_type === 'string' ? { storageType: clean(type.storage_type) } : {}),
         ...(typeof server.outgoing_traffic === 'number' ? { outgoingTrafficBytes: server.outgoing_traffic } : {}),
@@ -108,9 +109,9 @@ export function createHetznerProvider(config: HetznerConfig, options: HetznerPro
       if (!/^[a-z0-9][a-z0-9_-]{0,62}:[1-9]\d*$/.test(id)) throw new ProviderPermanentError('Explicit owning project identity is required')
       const route = owner(id)
       return { id: route.id, client: clientFor(route.account) }
-    }, async id => {
+    }, async (id, timeoutMs) => {
       if (!/^[a-z0-9][a-z0-9_-]{0,62}:[1-9]\d*$/.test(id)) throw new ProviderPermanentError('Explicit owning project identity is required')
-      const route = owner(id), data = await clientFor(route.account).request('GET', `/servers/${route.id}`)
+      const route = owner(id), data = await clientFor(route.account).request('GET', `/servers/${route.id}`, undefined, timeoutMs)
       const view = mapServer(route.account, object(data.server))
       if (view.providerServerId !== route.composite) throw new ProviderUnknownError('Hetzner lookup returned a different server')
       return view

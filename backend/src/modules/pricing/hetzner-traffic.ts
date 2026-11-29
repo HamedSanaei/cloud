@@ -11,7 +11,16 @@ const evidence = z.object({
   grossPerTb: z.string().regex(/^\d{1,7}(?:\.\d{1,8})?$/),
 })
 type TrafficProduct = { provider: string; providerCurrency: string; raw: unknown }
-type TrafficData = { includedTrafficBytes?: unknown; trafficTariff?: { source?: unknown; location?: unknown; currency?: unknown; includedTrafficBytes?: unknown } }
+type TrafficData = { providerIncludedTrafficBytes?: unknown; includedTrafficBytes?: unknown; trafficTariff?: { source?: unknown; location?: unknown; currency?: unknown; includedTrafficBytes?: unknown } }
+const halfTb = 500_000_000_000
+const providerHalfTier = 2 ** 39
+
+/** Hetzner catalog encodes advertised half-TB tiers in binary increments.
+ *  Only reinterpret exact tiers. Keep arbitrary byte allowances exact. */
+export function commercialHetznerTraffic(providerBytes: number) {
+  if (providerBytes % halfTb === 0 || providerBytes % providerHalfTier !== 0) return providerBytes
+  return providerBytes / providerHalfTier * halfTb
+}
 
 export function hetznerTrafficTariff(product: TrafficProduct, location: string) {
   if (product.provider !== 'hetzner') return null
@@ -20,12 +29,24 @@ export function hetznerTrafficTariff(product: TrafficProduct, location: string) 
 }
 
 export function hetznerIncludedTraffic(product: TrafficProduct, location: string): number | null {
+  return hetznerTrafficTerms(product, location)?.includedBytes ?? null
+}
+
+export function hetznerTrafficTerms(product: TrafficProduct, location: string) {
   if (product.provider !== 'hetzner') return null
   const raw = product.raw as TrafficData | null
-  if (isTrafficByteCount(raw?.includedTrafficBytes)) return raw.includedTrafficBytes
   const legacy = raw?.trafficTariff
-  return legacy?.source === 'hetzner-server-type-location' && legacy.location === location &&
-    legacy.currency === product.providerCurrency && isTrafficByteCount(legacy.includedTrafficBytes) ? legacy.includedTrafficBytes : null
+  const providerBytes = [raw?.providerIncludedTrafficBytes, raw?.includedTrafficBytes,
+    legacy?.source === 'hetzner-server-type-location' && legacy.location === location && legacy.currency === product.providerCurrency
+      ? legacy.includedTrafficBytes : null].find(isTrafficByteCount)
+  return providerBytes === undefined ? null : {
+    policy: 'hetzner-decimal-tiers-v1', providerIncludedBytes: providerBytes, includedBytes: commercialHetznerTraffic(providerBytes),
+  }
+}
+
+export function quotedHetznerTraffic(snapshot: unknown): number | null {
+  const terms = (snapshot as { trafficAllowance?: { policy?: string; includedBytes?: unknown } } | null)?.trafficAllowance
+  return terms?.policy === 'hetzner-decimal-tiers-v1' && isTrafficByteCount(terms.includedBytes) ? terms.includedBytes : null
 }
 
 export function indicativeHetznerTraffic(

@@ -11,6 +11,7 @@ import { Modal } from '../components/ui/Modal'
 import { formatToman } from '../lib/format'
 import { iranResources, iranRateMaximum, type IranResource, type IranTariffs } from '../../backend/src/contracts/home-tariffs'
 import { isCreationCoverageDays, maxCreationCoverageDays } from '../../backend/src/contracts/creation-funding'
+import type { AccountRole } from '../../backend/src/contracts/account-role'
 import './system-settings.css'
 
 const base = '/admin/settings'
@@ -68,35 +69,59 @@ export function SystemSettingsLayout() {
 export function SystemAdminRoles() {
   const { user, refresh } = useAuth()
   const navigate = useNavigate()
-  const accounts = useApiQuery(() => get<Array<{ id: string; email: string; role: 'admin' | 'super_admin' }>>('/admin-roles'))
+  type RoleAccount = { id: string; email: string | null; role: AccountRole }
+  const accounts = useApiQuery(() => get<RoleAccount[]>('/admin-roles'))
   const [id, setId] = useState(''), [password, setPassword] = useState(''), [totp, setTotp] = useState('')
   const [confirmed, setConfirmed] = useState(false), [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(''), [error, setError] = useState('')
-  const target = accounts.data?.find(account => account.id === id)
-  const role = target?.role === 'super_admin' ? 'admin' : 'super_admin'
-  return <Card><h2>نقش مدیران فعال</h2>
+  const [query, setQuery] = useState(''), [candidate, setCandidate] = useState<RoleAccount | null>(null), [looking, setLooking] = useState(false)
+  const [role, setRole] = useState<AccountRole | ''>('')
+  const roles: Record<AccountRole, string> = { user: 'کاربر عادی', admin: 'مدیر سامانه', super_admin: 'سوپرادمین با دسترسی کامل' }
+  const options = [...(accounts.data ?? []), ...(candidate && !accounts.data?.some(account => account.id === candidate.id) ? [candidate] : [])]
+  const target = options.find(account => account.id === id)
+  return <Card><h2>نقش مدیران فعال</h2><p>مدیر سامانه به پنل مدیریت دسترسی دارد. تنظیمات محافظت‌شده و اعطای نقش در اختیار سوپرادمین است.</p>
+    <form className="form-stack" onSubmit={async event => {
+      event.preventDefault()
+      if (looking || saving || !query.trim()) return
+      setLooking(true); setId(''); setCandidate(null); setRole(''); setConfirmed(false); setNotice(''); setError('')
+      try {
+        const found = await post<RoleAccount | null>('/admin-roles/lookup', { query })
+        if (!found) { setNotice('حساب فعال و تأییدشده‌ای پیدا نشد.'); return }
+        setCandidate(found); setId(found.id)
+      } catch (failure) { setError(errorText(failure)) }
+      finally { setLooking(false) }
+    }}>
+      <Input label="ایمیل یا شمارهٔ همراه حساب" dir="ltr" value={query} disabled={looking || saving}
+        onChange={event => { setQuery(event.target.value); setCandidate(null); setId(''); setRole(''); setConfirmed(false) }} />
+      <Button type="submit" variant="secondary" disabled={looking || saving || !query.trim()}>یافتن حساب</Button>
+    </form>
     {accounts.loading && <p role="status">در حال دریافت مدیران…</p>}
     {accounts.error && <p role="alert">{accounts.error}</p>}
     <form className="form-stack" onSubmit={async event => {
       event.preventDefault()
-      if (saving || !target || !confirmed) return
+      if (saving || looking || !target || !confirmed || !role || role === target.role) return
       setSaving(true); setError(''); setNotice('')
       try {
-        await post('/admin-roles', { id, role, password, totp: totp || undefined, confirm: true })
-        if (id === user?.id) { await refresh(); navigate('/admin', { replace: true }); return }
-        setId(''); setNotice('نقش مدیر به‌روزرسانی شد.'); accounts.refetch()
+        await post('/admin-roles', { id, role, expectedRole: target.role, password, totp: totp || undefined, confirm: true })
+        if (id === user?.id) { await refresh(); navigate(role === 'user' ? '/dashboard' : '/admin', { replace: true }); return }
+        setId(''); setRole(''); setCandidate(null); setNotice('نقش حساب به‌روزرسانی شد.'); accounts.refetch()
       } catch (failure) { setError(errorText(failure)) }
       finally { setPassword(''); setTotp(''); setConfirmed(false); setSaving(false) }
     }}>
-      <Select label="حساب مدیر" value={id} onChange={event => { setId(event.target.value); setConfirmed(false) }} required>
+      <Select label="حساب مدیر" value={id} disabled={looking || saving} onChange={event => { setId(event.target.value); setRole(''); setConfirmed(false) }} required>
         <option value="">انتخاب حساب</option>
-        {accounts.data?.map(account => <option key={account.id} value={account.id}>{account.email} ({account.role === 'super_admin' ? 'سوپرادمین' : 'ادمین'})</option>)}
+        {options.map(account => <option key={account.id} value={account.id}>{account.email || account.id} ({roles[account.role]})</option>)}
       </Select>
       {target && <>
+        <p>حساب انتخاب‌شده <bdi>{target.email || target.id}</bdi> · نقش فعلی {roles[target.role]}</p>
+        <Select label="نقش جدید" value={role} required disabled={saving} onChange={event => { setRole(event.target.value as AccountRole | ''); setConfirmed(false) }}>
+          <option value="">انتخاب سطح دسترسی</option>
+          {(Object.keys(roles) as AccountRole[]).filter(value => value !== target.role).map(value => <option key={value} value={value}>{roles[value]}</option>)}
+        </Select>
         <Input label="رمز فعلی خودتان" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
         <Input label="کد دومرحله‌ای خودتان (اگر فعال است)" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" value={totp} onChange={event => setTotp(event.target.value)} />
-        <Toggle label={role === 'super_admin' ? 'اعطای نقش سوپرادمین را تأیید می‌کنم' : 'لغو نقش سوپرادمین را تأیید می‌کنم'} checked={confirmed} onChange={setConfirmed} />
-        <Button type="submit" disabled={saving || !confirmed}>ثبت تغییر نقش</Button>
+        {role && <Toggle label={`تغییر نقش به ${roles[role]} را تأیید می‌کنم`} checked={confirmed} onChange={setConfirmed} />}
+        <Button type="submit" disabled={saving || !role || !confirmed}>ثبت تغییر نقش</Button>
       </>}
     </form>
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}

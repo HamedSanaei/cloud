@@ -5,7 +5,7 @@ import { formatTrafficTb, isTrafficByteCount } from '../../contracts/home-tariff
 import { AppError, ValidationError } from '../../lib/errors.js'
 import { recordEvent } from '../system/events.js'
 import { customerProvider } from '../servers/management.js'
-import { hetznerTrafficTariff } from '../pricing/hetzner-traffic.js'
+import { hetznerTrafficTariff, quotedHetznerTraffic } from '../pricing/hetzner-traffic.js'
 import { exactProviderCents } from '../pricing/periods.js'
 import { computePriceFromRules, fxMaxAgeMs, getPricingRules } from '../pricing/service.js'
 import type { RenewalFx } from '../pricing/renewal.js'
@@ -74,7 +74,11 @@ export async function observeHetznerTraffic(db: DbClient, server: Server | undef
       if (!billable(current) || current.providerServerId !== server.providerServerId || current.subscriptionId !== server.subscriptionId) return false
       const previous = await mostRecent(tx, server.id)
       if (previous && utcHour(previous.observedAt) === utcHour(at)) return true
-      const next = nextTrafficPeriod(previous, sample, (current.activatedAt ?? current.createdAt) <= rollout.updatedAt)
+      const order = await tx.query.orders.findFirst({ where: t => eq(t.id, current.orderId), columns: { quoteId: true } })
+      const quote = order?.quoteId ? await tx.query.quotes.findFirst({ where: t => and(eq(t.id, order.quoteId!), eq(t.userId, current.userId)),
+        columns: { pricingSnapshot: true } }) : undefined
+      const includedBytes = quotedHetznerTraffic(quote?.pricingSnapshot) ?? sample.includedBytes
+      const next = nextTrafficPeriod(previous, { ...sample, includedBytes }, (current.activatedAt ?? current.createdAt) <= rollout.updatedAt)
       if (!next) {
         recordEvent('billing.hetzner_traffic_counter_unconfirmed', 'warn', 'billing', { serverId: server.id, code: 'traffic_counter_unconfirmed' })
         return false

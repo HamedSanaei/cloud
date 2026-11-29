@@ -17,6 +17,10 @@ export interface ServerOperation {
 export interface PrimaryIpv4Quote { currentIp: string | null; feeRial: number; version: string; balanceRial: number; reason: string | null; needsTopUp: boolean }
 export interface ServerDetail extends Server {
   lifecycle: ServerLifecycle; providerAvailable: boolean; providerIdentity: string; providerState: string | null
+  factsSource?: 'live' | 'snapshot' | null
+  factsObservedAt?: string | null
+  providerIssue?: 'access_denied' | 'not_found' | 'rate_limited' | 'provider_error' | 'timeout' | 'network' | null
+  activationEmail?: { status: string; attempts: number; updatedAt: string; nextAttemptAt: string; canRetry: boolean } | null
   facts: null | { hostname: string | null; vcpu: number | null; memoryMb: number | null; diskGb: number | null; ipv4: string | null; ipv6: string | null;
     createdAt: string | null; location: string | null; serverType: string | null; image: string | null; imageId: string | null;
     outgoingTrafficBytes: number | null; includedTrafficBytes: number | null; trafficPeriod: string | null;
@@ -38,6 +42,7 @@ export interface ResizeOption { type: string; architecture: string; storageType:
 export interface ResizePreview { quoteId: string; serverType: string; upgradeDisk: boolean; currentDiskGb: number; resultingDiskGb: number; powerAfterResize: 'may_start'; priceRial: number; currentPriceRial: number; period: string; effectiveAt: string; expiresAt: string; immediateChargeRial: number }
 export const getServerDetail = async (id: string, refresh = false) =>
   (await apiGet<{ data: ServerDetail }>(`/servers/${encodeURIComponent(id)}/management${refresh ? '?refresh=1' : ''}`)).data
+export const retryActivationEmail = (id: string) => apiPost(`/servers/${encodeURIComponent(id)}/activation-email/retry`, {})
 export const recheckServerOperation = async (serverId: string, operationId: string) =>
   (await apiPost<{ data: { operation: ServerOperation; checkFailed: boolean } }>(
     `/servers/${encodeURIComponent(serverId)}/management/operations/${encodeURIComponent(operationId)}/recheck`, {}, { timeoutMs: 65_000 })).data

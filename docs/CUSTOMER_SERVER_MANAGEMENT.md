@@ -93,7 +93,7 @@ All paths below also exist under /api/v1. All return authenticated, no-store res
 
 | Endpoint | Contract |
 |---|---|
-| GET /servers/:id/management | Owned server DTO, nullable current provider facts, subscription status, immutable original provider quote, last 30 operations, session-bound credential availability; 15s provider-read cache |
+| GET /servers/:id/management | Owned server DTO, current provider facts or identity-bound stored snapshot on temporary failure, observation timestamp, subscription, operations and session-bound credential availability |
 | GET /servers/:id/metrics?window=1h\|6h\|24h | CPU/network/disk real samples, null for missing/NaN; 60s cache, 12 requests/min, bounded samples |
 | GET /servers/:id/images | Current-project available system images of compatible architecture |
 | GET /servers/:id/resize-options | Available current-location/architecture provider types that also have a published retail offer |
@@ -101,6 +101,7 @@ All paths below also exist under /api/v1. All return authenticated, no-store res
 | POST /servers/:id/management/actions | Discriminated strict body with action, confirm:true, exact hostname, action-specific fields; Idempotency-Key required |
 | POST /servers/:id/credentials/claim | {operationId}; confirmed, encrypted, unexpired output for initiating user/session; atomic once-only claim |
 | POST /servers/:id/credentials/ack | Clear any remaining encrypted output for initiating session |
+| POST /servers/:id/activation-email/retry | Owner can queue a definite failed or skipped activation notification. Accepted and ambiguous deliveries stay protected against duplicate sends. |
 | POST /servers/:id/console | Cookie session, owner and provider capability required; one-use 90s grant and ephemeral password |
 | WS /servers/:id/console/:grantId | Cookie/session/owner/Origin validation, atomic grant consumption, server-side upstream relay, five-minute maximum |
 
@@ -139,6 +140,13 @@ The customer's Delete section shows the blocking operation ID, request time, liv
 ### Credentials and console
 
 New reset/rebuild/rescue secrets use AES-256-GCM with an HKDF-derived context-specific key from AUTH_SECRET. They are bound to server/user/session/operation, expire in five minutes, and are consumed atomically after provider-confirmed completion. Claiming wipes ciphertext and the browser keeps plaintext only in memory for at most 60 seconds; hidden/unmounted views clear it. Existing passwords are not presented as retrievable. There are no secrets in histories, persistent browser storage or backup table data.
+
+For newly activated Hetzner servers, the initial password remains claimable
+once in the checkout session for 30 minutes after activation when the encrypted
+output is still available. The activation transaction queues a Persian email in
+the outbox added by migration 0020. The worker rechecks the verified owner
+address and sends a summary of the recorded facts with the normal panel link.
+The message contains no credential or access grant.
 
 Console grants store an encrypted WSS URL to `console.hetzner.cloud` or `web-console.hetzner.cloud`. noVNC connects only to the authenticated same-origin relay. The relay checks origin, session, ownership and expiry, and bounds the size of buffered data and frames. It consumes the grant under the writer gate and releases that lock before opening the upstream connection. Active connections check for logout, maintenance and [outbound routing changes](OUTBOUND_PROXIES.md) every 30 seconds, with an overall five-minute session limit. Host ingress and container nginx require the included WebSocket upgrade routes.
 

@@ -848,6 +848,16 @@ export const ticketReplyEmails = pgTable('ticket_reply_emails', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [index('ticket_reply_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`)])
 
+export const serverActivationEmails = pgTable('server_activation_emails', {
+  serverId: uuid('server_id').primaryKey().references(() => servers.id, { onDelete: 'cascade' }),
+  recipientHash: text('recipient_hash').notNull(),
+  details: jsonb('details').notNull(),
+  status: varchar('status', { length: 32 }).notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [index('server_activation_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`)])
+
 export const chargeRequests = pgTable(
   'charge_requests',
   {

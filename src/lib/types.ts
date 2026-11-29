@@ -233,6 +233,7 @@ export interface Profile {
   firstName: string
   lastName: string
   mobile: string
+  mobileVerified?: boolean
   nationalCode: string
   email: string
   emailVerified?: boolean
