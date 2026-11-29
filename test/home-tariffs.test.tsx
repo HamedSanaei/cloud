@@ -9,6 +9,17 @@ import { HomeTariffs } from '../src/components/HomeTariffs'
 
 const plan = { id: 'fixture', name: 'CX <test>', location: 'hel1', vcpu: 2, memoryMb: 4096, diskGb: 40, diskType: 'Local', trafficGb: null, hourly: 123450, monthly: null }
 
+it('renders snapshot rates in exact toman precision and states when they are unavailable', () => {
+  const data = snapshot()
+  const html = renderHomeTariffs(null, data.hetzner, { ...data.meta, fxRates: [
+    { currency: 'EUR', rialPerUnit: '1500001.25', recordedAt: data.meta.checkedAt },
+    { currency: 'USD', rialPerUnit: '900000', recordedAt: data.meta.checkedAt },
+  ] })
+  expect(html).toContain('هر ۱ یورو = ۱۵۰٬۰۰۰٫۱۲۵ تومان')
+  expect(html).toContain('هر ۱ دلار آمریکا = ۹۰٬۰۰۰ تومان')
+  expect(renderHomeTariffs(null, [], { ...data.meta, status: 'pricing_unavailable' })).toContain('نرخ ارز مبنا در دسترس نیست')
+})
+
 it('renders trusted public prices, scopes table headers and links to the actual offer and period', () => {
   const initial = renderHomeTariffs({ rates: { outbound: 150000, inbound: 0, cpu: 250000, ram: null }, trafficUnit: 'TB', tax: 'excluded' }, [plan])
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 401 })))

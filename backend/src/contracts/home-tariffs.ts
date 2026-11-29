@@ -26,8 +26,13 @@ export const isTrafficByteCount = (value: unknown): value is number => typeof va
 export const indicativeOverageNotice = 'حجم ترافیک و نرخ مازاد بر مبنای TB ده‌دهی (هر TB برابر ۱٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰ بایت) نمایش داده می‌شوند. هزینهٔ مازاد ساعتی محاسبه می‌شود و بر اساس مصرف ثبت‌شده در کیف پول و فاکتور درج می‌شود.'
 export interface PublicTariffMeta {
   checkedAt: string; validUntil: string; catalogUpdatedAt: string | null; fxUpdatedAt: string | null
+  fxRates?: Array<{ currency: string; rialPerUnit: string; recordedAt: string }>
   status: 'available' | 'unavailable' | 'not_published' | 'pricing_unavailable' | 'temporarily_unavailable'
 }
+const validTariffRate = (rate: NonNullable<PublicTariffMeta['fxRates']>[number]) =>
+  !!rate && typeof rate.currency === 'string' && /^[A-Z]{3,8}$/.test(rate.currency) &&
+  typeof rate.rialPerUnit === 'string' && /^\d{1,24}(?:\.\d{1,30})?$/.test(rate.rialPerUnit) && /[1-9]/.test(rate.rialPerUnit) &&
+  typeof rate.recordedAt === 'string' && Number.isFinite(Date.parse(rate.recordedAt))
 export interface PublicHomePrices { iran: IranTariffs | null; hetzner: PublicHetznerOffer[] | null; meta: PublicTariffMeta }
 export type TariffScope = 'all' | 'hetzner'
 export function isPublicHomePrices(value: unknown): value is PublicHomePrices {
@@ -36,6 +41,7 @@ export function isPublicHomePrices(value: unknown): value is PublicHomePrices {
   if (!data.meta || !['available', 'unavailable', 'not_published', 'pricing_unavailable', 'temporarily_unavailable'].includes(data.meta.status) ||
       ![data.meta.checkedAt, data.meta.validUntil].every(v => typeof v === 'string' && Number.isFinite(Date.parse(v))) ||
       ![data.meta.catalogUpdatedAt, data.meta.fxUpdatedAt].every(v => v === null || typeof v === 'string' && Number.isFinite(Date.parse(v)))) return false
+  if (data.meta.fxRates !== undefined && (!Array.isArray(data.meta.fxRates) || !data.meta.fxRates.every(validTariffRate))) return false
   if (data.iran !== null && (!data.iran?.rates || !['TB', 'TiB'].includes(data.iran.trafficUnit) || !['included', 'excluded'].includes(data.iran.tax) ||
       !Object.keys(iranResources).every(key => { const v = data.iran!.rates[key as IranResource]; return v === null || Number.isSafeInteger(v) && v >= 0 && v <= iranRateMaximum }))) return false
   return data.hetzner === null || Array.isArray(data.hetzner) && data.hetzner.every(o =>
@@ -171,7 +177,17 @@ export function renderTariffSections(iran: IranTariffs | null, hetzner: PublicHe
     '<p>این ارقام نرخ واحد منابع‌اند. هزینهٔ دیسک، IPv4 و بسته‌های اضافی در قیمت کامل ماشین مشخص می‌شود.</p>' +
     '<p class="tariff-inquiry"><a href="/tickets">استعلام قیمت سرور ایران از پشتیبانی</a> برای ثبت تیکت، وارد حساب خود شوید.</p></section>'
   const date = (value: string) => `<time datetime="${escapeHtml(value)}">${tariffTime.format(new Date(value))}</time>`
-  const time = meta ? `<p class="tariff-freshness">بررسی قیمت: ${date(meta.checkedAt)} (تهران).${meta.catalogUpdatedAt ? ` تعرفهٔ کاتالوگ: ${date(meta.catalogUpdatedAt)}.` : ''}${meta.fxUpdatedAt ? ` نرخ ارز: ${date(meta.fxUpdatedAt)}.` : ''} این جدول پیش‌فاکتور قطعی نیست.</p>` : ''
+  const currencyNames: Record<string, string> = { EUR: 'یورو', USD: 'دلار آمریکا', GBP: 'پوند بریتانیا', USDT: 'تتر' }
+  const formatter = new Intl.NumberFormat('fa-IR')
+  const rates = meta?.fxRates?.filter(validTariffRate).map(rate => {
+    const [whole = '0', fraction = ''] = rate.rialPerUnit.split('.')
+    const rial = BigInt(whole)
+    const toman = formatter.format(rial / 10n)
+    const decimal = (String(rial % 10n) + fraction).replace(/0+$/, '').replace(/\d/g, digit => formatter.format(Number(digit)))
+    return `هر ۱ ${Object.hasOwn(currencyNames, rate.currency) ? currencyNames[rate.currency] : rate.currency} = ${toman}${decimal ? '٫' + decimal : ''} تومان (${date(rate.recordedAt)})`
+  })
+  const fxLabel = rates?.length ? ` نرخ ارز مبنا: ${rates.join('، ')}.` : ' نرخ ارز مبنا در دسترس نیست.'
+  const time = meta ? `<p class="tariff-freshness">بررسی قیمت: ${date(meta.checkedAt)} (تهران).${meta.catalogUpdatedAt ? ` تعرفهٔ کاتالوگ: ${date(meta.catalogUpdatedAt)}.` : ''}${fxLabel} این جدول پیش‌فاکتور قطعی نیست.</p>` : ''
   const cheapest = sortHetznerOffers(hetzner ?? [], period)[0]
   const amount = cheapest?.[period]
   const affordable = cheapest && amount != null ? `<p>کم‌هزینه‌ترین گزینهٔ همین فهرست برای پرداخت ${period === 'hourly' ? 'ساعتی' : 'ماهانه'}: <bdi>${escapeHtml(cheapest.name)}</bdi> در <bdi>${escapeHtml(publicLocation(cheapest))}</bdi>، <bdi>${toman(amount)}</bdi>. این مقایسه فقط بین پلن‌های منتشرشدهٔ پارس سرور است.</p>` : ''

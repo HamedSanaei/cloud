@@ -4,18 +4,19 @@ import { Link } from 'react-router-dom'
 import type { Server } from '../../lib/types'
 
 /** Full API identifiers stay copyable even when the compact row truncates them. */
-export function CopyableServerReference({ value, label = 'کپی شناسه' }: { value: string; label?: string }) {
+export function CopyableServerReference({ value, label = 'کپی شناسه', compact = false }: { value: string; label?: string; compact?: boolean }) {
   const [copied, setCopied] = useState(false)
   const [manual, setManual] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => { if (manual) { input.current?.focus(); input.current?.select() } }, [manual])
   useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 2200); return () => clearTimeout(timer) }, [copied])
-  return <span className="server-reference">
-    <bdi dir="ltr" title={value}>{value}</bdi>
+  const display = compact && value.length > 17 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
+  return <span className={`server-reference${compact ? ' server-reference--compact' : ''}`}>
+    {compact ? <span>شناسه</span> : <bdi dir="ltr" title={value}>{value}</bdi>}
     <button type="button" className="server-list-control" aria-label={`${label} ${value}`} onClick={async () => {
       try { await navigator.clipboard.writeText(value); setCopied(true) } catch { setManual(true) }
-    }}>{copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}<span>{label}</span></button>
-    {copied && <span role="status">شناسه کپی شد</span>}
+    }}>{compact && <bdi dir="ltr" title={value}>{display}</bdi>}{copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}{!compact && <span>{label}</span>}</button>
+    {compact ? <small role="status" className="server-reference__result">{copied ? 'کپی شد' : ''}</small> : copied && <span role="status">شناسه کپی شد</span>}
     {manual && <label className="server-reference__manual">شناسه را انتخاب و کپی کنید<input ref={input} readOnly dir="ltr" value={value} aria-label="شناسه برای کپی دستی" /></label>}
   </span>
 }

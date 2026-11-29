@@ -21,7 +21,7 @@ import { rialToToman } from '../../lib/money.js'
 import { listNotifications, readNotifications } from '../notifications/service.js'
 import { BadRequestError } from '../../lib/errors.js'
 import { NotFoundError } from '../../lib/errors.js'
-import { createSupportTicket, customerTicket, customerTicketSummary, listCustomerTickets, readTicketReplies, ticketServers } from '../tickets/service.js'
+import { createSupportTicket, customerTicket, customerTicketSummary, listCustomerTickets, readTicketReplies, replyAsCustomer, ticketServers } from '../tickets/service.js'
 import { containsSearch, historyPage, historyQuery } from '../../lib/list-search.js'
 import { listServerAddresses } from '../servers/service.js'
 
@@ -95,6 +95,12 @@ export const registerFrontendCompatRoutes: FastifyPluginAsync<{ ctx: AppContext 
     const { replyIds } = parse(z.object({ replyIds: z.array(z.uuid()).min(1).max(200) }).strict(), request.body)
     await readTicketReplies(db, user.id, id, replyIds)
     return { data: { ok: true } }
+  })
+  app.post('/tickets/:id/replies', async request => {
+    const user = requireUser(request)
+    const { id } = parse(z.object({ id: z.string().uuid() }), request.params)
+    const input = parse(z.object({ requestId: z.uuid(), body: z.string().trim().min(1).max(10000) }).strict(), request.body)
+    return { data: await replyAsCustomer(db, user.id, id, input) }
   })
   app.get('/tickets', async (request) => {
     const user = requireUser(request)
@@ -170,8 +176,9 @@ export const registerFrontendCompatRoutes: FastifyPluginAsync<{ ctx: AppContext 
     // These independent purchase handlers are not implemented in either
     // authority mode. Enable a capability only alongside its real service.
     return { data: {
-      ips: { enabled: false, reason: unavailableReason('آی‌پی اختصاصی') },
-      trafficPackages: { enabled: false, reason: unavailableReason('بسته ترافیک') },
+      ips: { enabled: false, purchasePlanned: true, reason: unavailableReason('آی‌پی اختصاصی') },
+      trafficPackages: { enabled: false, planned: true, reason: unavailableReason('بسته ترافیک') },
+      domains: { enabled: false, planned: true, reason: unavailableReason('دامنه') },
     } }
   })
 

@@ -17,7 +17,7 @@ describe('compact server rows', () => {
   it('keeps full guidance outside the primary row and supports keyboard disclosure with stable table semantics', async () => {
     const user = userEvent.setup()
     open([failed])
-    const trigger = screen.getByRole('button', { name: 'علت خطا و پیگیری' })
+    const trigger = screen.getByRole('button', { name: 'مشاهده جزئیات خطا' })
     const row = trigger.closest('tr')!
     const details = document.getElementById(trigger.getAttribute('aria-controls')!)!
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
@@ -44,7 +44,7 @@ describe('compact server rows', () => {
     const rows = [failed, { ...failed, id: 'order:other', name: 'other-node' }]
     const original = structuredClone(rows)
     open(rows)
-    const buttons = screen.getAllByRole('button', { name: 'علت خطا و پیگیری' })
+    const buttons = screen.getAllByRole('button', { name: 'مشاهده جزئیات خطا' })
     await user.click(buttons[0])
     expect(buttons[1].getAttribute('aria-expanded')).toBe('false')
     await user.click(screen.getByRole('button', { name: 'کپی شناسه REAL-API-REFERENCE-123' }))
@@ -57,7 +57,7 @@ describe('compact server rows', () => {
     const user = userEvent.setup()
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
     open([failed])
-    await user.click(screen.getByRole('button', { name: 'علت خطا و پیگیری' }))
+    await user.click(screen.getByRole('button', { name: 'مشاهده جزئیات خطا' }))
     await user.click(screen.getByRole('button', { name: 'کپی شناسه REAL-API-REFERENCE-123' }))
     const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'شناسه برای کپی دستی' })
     expect(input.value).toBe('REAL-API-REFERENCE-123')
@@ -69,7 +69,7 @@ describe('compact server rows', () => {
   it.each(['failed', 'outcome_unknown', 'requires_review'] as const)('does not invent financial outcomes when %s has no failure payload', async lifecycle => {
     const user = userEvent.setup()
     open([{ ...failed, lifecycle, tracking: { ...failed.tracking!, state: lifecycle, failure: undefined } }])
-    await user.click(screen.getByRole('button', { name: 'علت خطا و پیگیری' }))
+    await user.click(screen.getByRole('button', { name: 'مشاهده جزئیات خطا' }))
     expect(screen.getByText('وضعیت مالی این سفارش هنوز تأیید نشده است؛ از پشتیبانی پیگیری کنید.')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'انتخاب پلن یا دیتاسنتر دیگر' })).toBeNull()
   })
@@ -86,7 +86,7 @@ describe('compact server rows', () => {
   it.each(['ready', 'terminated', 'delete_failed'] as const)('preserves local %s detail navigation', lifecycle => {
     open([{ ...readyServer, lifecycle }])
     expect(screen.getByRole('link', { name: 'مشاهده جزئیات' }).getAttribute('href')).toBe(`/servers/${readyServer.id}`)
-    expect(screen.queryByRole('button', { name: 'علت خطا و پیگیری' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'مشاهده جزئیات خطا' })).toBeNull()
   })
 
   it('preserves platform management authorization and uses the platform identity for copying', () => {

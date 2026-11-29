@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type RFB from '@novnc/novnc'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { Card } from '../ui/Card'
 import { Button, LinkButton } from '../ui/Button'
 import { ApiError, getApiBaseUrl } from '../../lib/apiClient'
@@ -50,23 +51,10 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
   const consoleUrl = new URL(`${getApiBaseUrl()}/servers/${encodeURIComponent(serverId)}/console/`, location.origin)
   const reason = consoleUrl.origin !== location.origin ? 'cross_origin' : block
 
-  useEffect(() => {
-    const hide = () => {
-      if (document.visibilityState !== 'hidden' || !current.current) return
-      const attempt = current.current
-      current.current = null
-      dispose(serverId, attempt)
-      setPhase('idle')
-      setExpanded(false)
-      setNotice('با خروج از تب، نشست کنسول پایان یافت. برای اتصال دوباره نشست جدید بسازید.')
-    }
-    document.addEventListener('visibilitychange', hide)
-    return () => {
-      document.removeEventListener('visibilitychange', hide)
-      const attempt = current.current
-      current.current = null
-      if (attempt) dispose(serverId, attempt)
-    }
+  useEffect(() => () => {
+    const attempt = current.current
+    current.current = null
+    if (attempt) dispose(serverId, attempt)
   }, [serverId])
 
   const end = (attempt: Attempt, message: string) => {
@@ -91,7 +79,7 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
       if (current.current !== attempt) { discardGrant(serverId, grant.grantId); return }
       attempt.grantId = grant.grantId
       setPhase('connecting')
-      if (!target.current || document.visibilityState === 'hidden') {
+      if (!target.current) {
         end(attempt, 'نشست موقت پایان یافت. برای اتصال دوباره نشست جدید بسازید.')
         return
       }
@@ -146,8 +134,8 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
     <p id={statusId} role="status">{status}</p>
     {phase === 'connected' && <div className="server-console-tools">
       <button ref={entry} type="button" className="button button--secondary button--sm" aria-controls={viewerId} aria-describedby={keyboardId} onClick={() => current.current?.viewer?.focus()}>ورود با صفحه‌کلید به کنسول</button>
-      <Button size="sm" variant="secondary" aria-expanded={expanded} aria-controls={viewerId} onClick={() => setExpanded(value => !value)}>{expanded ? 'اندازهٔ معمول کنسول' : 'بزرگ‌کردن کنسول'}</Button>
     </div>}
+    <div className="server-console-frame">
     <div id={viewerId} className="server-console-viewer" ref={target} aria-label="نمایشگر امن کنسول سرور" onKeyDownCapture={event => {
       if (event.key === 'Escape' && event.ctrlKey && event.altKey) {
         event.preventDefault(); event.stopPropagation()
@@ -156,6 +144,12 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
         current.current?.viewer?.blur(); entry.current?.focus()
       }
     }} />
+    {phase === 'connected' && <Button className="server-console-expand" size="sm" variant="secondary"
+      title={expanded ? 'اندازهٔ معمول کنسول' : 'بزرگ‌کردن کنسول'} aria-label={expanded ? 'اندازهٔ معمول کنسول' : 'بزرگ‌کردن کنسول'}
+      aria-expanded={expanded} aria-controls={viewerId} onClick={() => setExpanded(value => !value)}>
+      {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+    </Button>}
+    </div>
     {phase === 'connected' && <p id={keyboardId} className="server-console-keyboard-help">کلید Tab داخل کنسول به سرور ارسال می‌شود. برای بازگشت به کنترل‌های صفحه، <kbd dir="ltr">Ctrl + Alt + Escape</kbd> را بزنید.</p>}
     {reason && <div className="server-notice server-access-notice">
       <p id={blockId}>{blockedMessages[reason]}</p>
@@ -171,6 +165,6 @@ export function ServerConsole({ serverId, block, recheck, openOperations }: {
         if (current.current) end(current.current, 'نشست کنسول پایان یافت. برای اتصال دوباره نشست جدید بسازید.')
       }}>پایان نشست</Button>
     </div>
-    <small>نشست فقط برای همین حساب و سرور است و با خروج از این بخش یا تب پایان می‌یابد.</small>
+    <small>نشست فقط برای همین حساب و سرور است و با خروج از صفحهٔ این سرور یا پایان مهلت بسته می‌شود.</small>
   </Card>
 }

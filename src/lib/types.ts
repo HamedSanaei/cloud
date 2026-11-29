@@ -165,6 +165,9 @@ export interface Transaction {
   status: string
   formattedAmount?: string
   scheduledAt?: string
+  serviceName?: string
+  invoiceNumber?: string
+  renewal?: { invoiceId: string; invoiceNumber: string; serverName: string | null; subscriptionId: string | null; periodStart: string | null; periodEnd: string | null }
 }
 
 export interface Invoice {
@@ -198,7 +201,8 @@ export type TicketStatus = 'pending' | 'review' | 'answered' | 'closed'
 export type TicketDepartment = 'technical' | 'finance' | 'sales'
 
 export interface Ticket {
-  replies?: Array<{ id: string; body: string; createdAt: string; read?: boolean }>
+  replies?: Array<{ id: string; body: string; createdAt: string; read?: boolean; fromCustomer?: boolean }>
+  createdAt?: string
   id: string
   title: string
   department: string

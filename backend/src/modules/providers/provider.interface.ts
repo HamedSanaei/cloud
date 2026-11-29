@@ -133,6 +133,8 @@ export interface ProviderOrderResult {
   providerOrderId: string
   state: ProviderOrderState
   providerServerId?: string
+  /** Volatile provider output. Persist only in the server's encrypted, session-bound vault. */
+  initialPassword?: string
   metadata?: Record<string, unknown>
 }
 

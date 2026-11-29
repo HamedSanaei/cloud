@@ -1,9 +1,9 @@
 import { getStorefront } from '../catalog/storefront.js'
-import { and, desc, eq, gt, inArray } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, isNotNull, sql } from 'drizzle-orm'
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import type { AppContext } from '../../app.js'
-import { idempotencyKeys, serverSecrets } from '../../db/schema.js'
+import { idempotencyKeys, providerOperations, serverSecrets } from '../../db/schema.js'
 import { authorizeOperation } from '../auth/operation-email.js'
 import { parse } from '../../http/validate.js'
 import { hasBrowserSession, requireUser } from '../../http/auth.js'
@@ -85,6 +85,14 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       resetPassword: commonBlock,
     }
     const credentials = await db.query.serverSecrets.findMany({ where: t => and(eq(t.serverId, id), eq(t.userId, user.id), eq(t.sessionId, user.sessionId), gt(t.expiresAt, new Date())), columns: { operationId: true, claimedAt: true, acknowledgedAt: true } })
+    const eligibleForInitialPassword = server.activatedAt && !server.terminatedAt && server.status === 'active' &&
+      !operations.some(op => op.action === 'reset_password' || op.action === 'rebuild')
+    const [initialPassword] = eligibleForInitialPassword ? await db.select({ id: providerOperations.id }).from(serverSecrets)
+      .innerJoin(providerOperations, eq(providerOperations.id, serverSecrets.operationId))
+      .where(and(eq(serverSecrets.serverId, server.id), eq(serverSecrets.userId, user.id), eq(serverSecrets.sessionId, user.sessionId),
+        eq(serverSecrets.kind, 'password'), isNull(serverSecrets.claimedAt), isNotNull(serverSecrets.encrypted), gt(serverSecrets.expiresAt, new Date()),
+        eq(providerOperations.referenceId, server.orderId), eq(providerOperations.referenceType, 'order'),
+        eq(providerOperations.kind, 'provision'), eq(providerOperations.status, 'succeeded'))).limit(1) : []
     const fleet = await loadFundingFleet(db, user.id)
     return { data: { ...serverToDto(server, serverPowerPolicy(server, fleet)), lifecycle: server.terminationState ?? (server.activatedAt ? 'ready' : 'provisioning'),
       providerAvailable: !!view, providerIdentity: server.providerServerId, providerState: view?.state ?? (server.terminatedAt ? 'terminated' : null),
@@ -109,6 +117,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       consoleBlock: commonBlock ?? (hasBrowserSession(request) ? null : 'browser_session_required'),
       primaryIpv4: await quotePrimaryIpv4(db, server, view, !!commonBlock || !manager?.primaryIpv4, fleet),
       operations: operations.map(op => ({ ...managementDto(op), ...(op.action === replacePrimaryIpv4 ? { primaryIpv4: primaryIpv4Result(op) } : {}) })), credentials,
+      ...(initialPassword ? { initialPasswordOperationId: initialPassword.id } : {}),
     } }
   })
   app.post('/servers/:id/management/operations/:operationId/recheck', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => {
@@ -130,6 +139,12 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     } catch (error) {
       if (!(error instanceof ProviderPermanentError || error instanceof ProviderRetryableError || error instanceof ProviderUnknownError)) throw error
       checkFailed = true
+    }
+    if (operation.action === 'reset_password') {
+      const now = new Date().toISOString()
+      await db.update(providerOperations).set({
+        responseMetadata: sql`coalesce(${providerOperations.responseMetadata}, '{}'::jsonb) || jsonb_build_object('lastCheckedAt', ${now}::text)`,
+      }).where(eq(providerOperations.id, operation.id))
     }
     const current = await findOperation()
     if (!current) throw new NotFoundError('عملیات سرور یافت نشد')

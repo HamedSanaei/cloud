@@ -9,7 +9,7 @@ import { requireUser } from '../../http/auth.js'
 import { parse } from '../../http/validate.js'
 import { AppError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { canonical, digest } from '../system/security.js'
-import { consumeChallenge, findChallenge, issueChallenge, verifyChallengeCode } from './challenges.js'
+import { consumeChallenge, findChallenge, issueChallenge, recordEmailDelivery, verifyChallengeCode } from './challenges.js'
 import { maskEmail, sendEmailOtp } from './delivery.js'
 import { verifyPassword, type SessionUser } from './service.js'
 import { decryptTotpSecret, verifyTotp } from './totp.js'
@@ -17,7 +17,7 @@ import { internalEmail } from './email-address.js'
 
 const operationKind = 'server_operation_email'
 const accountKind = 'account_email'
-const unavailableEmail = () => new ConflictError('این ایمیل قابل ثبت نیست. اگر حساب دیگری با این ایمیل دارید، وارد همان حساب شوید یا ایمیل دیگری وارد کنید.')
+const unavailableEmail = () => new ConflictError('این ایمیل قبلاً ثبت شده است. وارد حساب قبلی شوید یا ایمیل دیگری وارد کنید.')
 const tokenSchema = z.string().regex(/^ch_[a-zA-Z0-9_-]{43}$/)
 const codeSchema = z.string().regex(/^\d{6}$/)
 export const operationKey = z.string().min(8).max(128)
@@ -71,9 +71,10 @@ async function start(db: DbClient, user: SessionUser, kind: typeof operationKind
   })
   const issuedAt = Date.now()
   const sent = await sendEmailOtp(to, challenge.code, kind === operationKind ? 'operation' : 'account', challenge.expiresIn)
+  await recordEmailDelivery(db, challenge.token)
   const elapsed = Math.floor((Date.now() - issuedAt) / 1000)
   return { token: challenge.token, expiresIn: Math.max(challenge.expiresIn - elapsed, 0),
-    resendAfter: Math.max(challenge.resendAfter - elapsed, 0), destination: maskEmail(to), ...sent }
+    resendAfter: challenge.resendAfter, destination: maskEmail(to), ...sent }
 }
 
 export const registerOperationEmail: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { ctx: { db } }) => {

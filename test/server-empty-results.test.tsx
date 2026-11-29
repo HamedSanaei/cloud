@@ -56,6 +56,7 @@ describe('server list empty states', () => {
     rows = [
       ...history,
       { ...history[0], id: 'ready-74', name: 'Ready server', status: 'active', lifecycle: 'ready' },
+      { ...history[0], id: 'powered-off-74', name: 'Powered off', status: 'inactive', lifecycle: 'ready' },
       { ...history[0], id: 'failed-74', name: 'Failed order', status: 'building', lifecycle: 'failed' },
       { ...history[1], id: 'tracking-failed-74', name: 'Tracking failed order', status: 'building', lifecycle: undefined,
         tracking: { source: 'site', reference: 'tracking-failed-74', state: 'failed' } },
@@ -85,7 +86,11 @@ describe('server list empty states', () => {
     expect(nameCell('Ready server')).toBeTruthy()
     expect(nameCell('Failed order')).toBeNull()
     await user.selectOptions(status, 'inactive')
+    expect(nameCell('Powered off')).toBeTruthy()
+    expect(nameCell('Past server A')).toBeNull()
+    await user.selectOptions(status, 'terminated')
     expect(screen.getByText('Past server A')).toBeTruthy()
+    expect(nameCell('Powered off')).toBeNull()
     expect(nameCell('Tracking failed order')).toBeNull()
   })
 

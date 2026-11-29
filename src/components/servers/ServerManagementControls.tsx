@@ -70,7 +70,8 @@ export function OneTimePassword({ server, operationId, onClose }: { server: Serv
     catch { if (mounted.current) setError('رمز قابل دریافت نیست، قبلاً نمایش داده شده یا عملیات هنوز تأیید نشده است.') }
     finally { if (mounted.current) setBusy(false) }
   }
-  return <Modal className="server-management-modal" trapFocus open onClose={onClose} title={operation?.action === 'enable_rescue' ? 'رمز Rescue — فقط یک‌بار' : 'رمز جدید root — فقط یک‌بار'}>
+  return <Modal className="server-management-modal" trapFocus open onClose={onClose} title={operation?.action === 'enable_rescue' ? 'رمز Rescue — فقط یک‌بار'
+    : server.initialPasswordOperationId === operationId ? 'رمز اولیهٔ root — فقط یک‌بار' : 'رمز جدید root — فقط یک‌بار'}>
     <div className="server-secret-panel">
     {operation && <div className="server-secret-context">
       <strong>{actionLabels[operation.action]}</strong>

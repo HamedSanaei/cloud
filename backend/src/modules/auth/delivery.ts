@@ -2,7 +2,7 @@ import { getConfig, isProduction } from '../../config.js'
 import { ProviderPermanentError, ProviderRetryableError, ProviderUnknownError } from '../../lib/errors.js'
 import { createLogger } from '../../logger.js'
 import { openSmtp, outboundFetch } from '../outbound/client.js'
-import { smtpTransport } from '../outbound/smtp.js'
+import { brandedSmtpFrom, smtpTransport } from '../outbound/smtp.js'
 import { smsSegments } from './parsgreen-templates.js'
 import { normalizeIranMobile } from '../../contracts/iran-mobile.js'
 import { internalEmail } from './email-address.js'
@@ -61,7 +61,7 @@ export async function sendEmailOtp(to: string, code: string, purpose: 'login' | 
     connection = route.socket
     const transport = smtpTransport(config, connection)
     await transport.sendMail({
-      from: config.SMTP_FROM,
+      from: brandedSmtpFrom(config.SMTP_FROM),
       to,
       subject: titles[purpose],
       text: `کد تأیید شما: ${code}\n${validity}`,

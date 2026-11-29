@@ -32,7 +32,7 @@ export function displayTimeZone(accountTimezone?: string): string {
   return timeZone
 }
 
-export function formatFaDateTime(value: string, accountTimezone?: string): string {
+export function formatFaDateTime(value: string, accountTimezone?: string, includeTimezone = true): string {
   const date = new Date(value)
   if (!value || Number.isNaN(date.getTime())) return '—'
   const timeZone = displayTimeZone(accountTimezone)
@@ -40,5 +40,5 @@ export function formatFaDateTime(value: string, accountTimezone?: string): strin
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(date)
-  return `${formatted} ${timeZone === 'Asia/Tehran' ? 'به وقت ایران' : `به وقت ${timeZone}`}`
+  return includeTimezone ? `${formatted} ${timeZone === 'Asia/Tehran' ? 'به وقت ایران' : `به وقت ${timeZone}`}` : formatted
 }

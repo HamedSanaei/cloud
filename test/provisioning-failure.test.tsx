@@ -14,7 +14,7 @@ const open = (billing: 'refunded' | 'captured' | 'not_charged', unknown = false)
         nextStep: unknown ? 'سفارش تازه نسازید؛ نتیجه را از پشتیبانی بپرسید.' : 'وضعیت سفارش را با شمارهٔ پیگیری بررسی کنید.',
         canChooseAlternative: !unknown && billing !== 'captured' } } }
   const view = render(<MemoryRouter><table><tbody><ServerTableRow server={server} /></tbody></table></MemoryRouter>)
-  fireEvent.click(screen.getByRole('button', { name: 'علت خطا و پیگیری' }))
+  fireEvent.click(screen.getByRole('button', { name: 'مشاهده جزئیات خطا' }))
   return view
 }
 describe('customer provisioning failure details', () => {

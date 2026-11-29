@@ -15,7 +15,7 @@ import { writeAudit } from '../audit/service.js'
 import { ensureDefaultWallet } from '../wallets/service.js'
 import { invalidIranMobile } from '../../contracts/iran-mobile.js'
 import { internalEmail } from './email-address.js'
-import { assertCanResend, consumeChallenge, findChallenge, issueChallenge, recordChallengeFailure, verifyChallengeCode, type ChallengeKind } from './challenges.js'
+import { assertCanResend, consumeChallenge, findChallenge, issueChallenge, recordChallengeFailure, recordEmailDelivery, verifyChallengeCode, type ChallengeKind } from './challenges.js'
 import { maskEmail, maskMobile, normalizeIranMobile, sendEmailOtp } from './delivery.js'
 import { beginGoogleOAuth, completeGoogleOAuth } from './google.js'
 import { createRecoveryCodes, createTotpSecret, decryptTotpSecret, encryptTotpSecret, buildOtpAuthUri, hashRecoveryCode, verifyTotp } from './totp.js'
@@ -112,19 +112,19 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
   app.post('/auth/register/start', { config: { rateLimit: sendLimiter } }, async (request, reply) => {
     const input = parse(registerSchema, request.body)
     if (internalEmail(input.email)) throw new BadRequestError('آدرس ایمیل واقعی وارد کنید.')
-    let user = await db.query.users.findFirst({ where: (t) => eq(t.email, input.email) })
-    if (user && user.status !== 'pending') throw new ConflictError('این ایمیل قبلاً ثبت شده است')
     const passwordHash = await hashPassword(input.password)
-    if (user) {
-      const [updated] = await db.update(users).set({ passwordHash, firstName: input.firstName ?? user.firstName, lastName: input.lastName ?? user.lastName, updatedAt: new Date() }).where(and(eq(users.id, user.id), eq(users.status, 'pending'), eq(users.email, input.email))).returning()
-      user = updated
-    } else {
-      const [created] = await db.insert(users).values({ email: input.email, passwordHash, firstName: input.firstName, lastName: input.lastName, status: 'pending' }).returning()
-      user = created
-    }
-    if (!user) throw new Error('failed to prepare registration')
-    const challenge = await issueChallenge(db, { kind: 'email_register', identifier: input.email, userId: user.id })
+    const challenge = await db.transaction(async tx => {
+      await tx.insert(users).values({ email: input.email, passwordHash, firstName: input.firstName, lastName: input.lastName, status: 'pending' })
+        .onConflictDoNothing()
+      const [user] = await tx.select().from(users).where(eq(users.email, input.email)).for('update')
+      if (!user || user.status !== 'pending') throw new ConflictError('این ایمیل قبلاً ثبت شده است')
+      const issued = await issueChallenge(tx, { kind: 'email_register', identifier: input.email, userId: user.id })
+      await tx.update(users).set({ passwordHash, firstName: input.firstName ?? user.firstName,
+        lastName: input.lastName ?? user.lastName, updatedAt: new Date() }).where(eq(users.id, user.id))
+      return issued
+    })
     const delivery = await sendEmailOtp(input.email, challenge.code, 'register')
+    await recordEmailDelivery(db, challenge.token)
     return reply.status(202).send({ data: challengeResponse(challenge, 'email', maskEmail(input.email), delivery.developmentCode) })
   })
 
@@ -142,6 +142,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     }
     const challenge = await issueChallenge(db, { kind: 'email_login', identifier: user.email, userId: user.id })
     const delivery = await sendEmailOtp(user.email, challenge.code, 'login')
+    await recordEmailDelivery(db, challenge.token)
     return reply.status(202).send({ data: challengeResponse(challenge, 'email', maskEmail(user.email), delivery.developmentCode) })
   })
 
@@ -260,6 +261,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     const delivery = canDeliver ? await deliverChallenge(db, old.kind, old.identifier, challenge.code, request.headers.origin)
       .catch(error => { if (old.kind === 'password_recovery') return {} as { developmentCode?: string; smsAutofill?: true }; throw error }) : {}
     const isSms = old.kind.startsWith('phone_')
+    if (!isSms) await recordEmailDelivery(db, challenge.token)
     return reply.status(202).send({ data: challengeResponse(challenge, isSms ? 'sms' : 'email', isSms ? maskMobile(old.identifier) : maskEmail(old.identifier), delivery.developmentCode, delivery.smsAutofill) })
   })
 
@@ -268,6 +270,7 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     const user = internalEmail(input.email) ? undefined : await db.query.users.findFirst({ where: (t) => and(eq(t.email, input.email), eq(t.status, 'active')) })
     const challenge = await issueChallenge(db, { kind: 'password_recovery', identifier: input.email, userId: user?.id })
     const delivery = user ? await sendEmailOtp(input.email, challenge.code, 'recovery').catch(() => ({} as { developmentCode?: string })) : {}
+    await recordEmailDelivery(db, challenge.token)
     return reply.status(202).send({ data: challengeResponse(challenge, 'email', maskEmail(input.email), delivery.developmentCode) })
   })
 

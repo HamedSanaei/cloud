@@ -1,5 +1,5 @@
 import { Clock3, Inbox, LifeBuoy, MessageCircleReply, Plus, SearchCheck } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CopyableIp } from '../components/ui/CopyableIp'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
@@ -16,9 +16,10 @@ import { useToast } from '../components/ui/Toast'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { useCustomerHistory } from '../hooks/useCustomerHistory'
 import { isApiConfigured } from '../lib/apiClient'
-import { createTicket, getTicket, getTicketSummary, listTickets, listTicketServers, markTicketRepliesRead } from '../lib/endpoints'
+import { createTicket, getTicket, getTicketSummary, listTickets, listTicketServers, markTicketRepliesRead, replyToTicket } from '../lib/endpoints'
 import { ticketDepartmentLabel, ticketDepartmentLabels, ticketStatusLabel, ticketStatusLabels } from '../lib/tickets'
-import { formatCount } from '../lib/format'
+import { formatCount, formatFaDateTime } from '../lib/format'
+import type { Ticket } from '../lib/types'
 import { normalizeSearchText } from '../../backend/src/contracts/search-text'
 
 export function TicketsPage() {
@@ -171,10 +172,41 @@ export function TicketsPage() {
         </form>
       </Modal>
       <Modal open={!!selected || !!linkedId} onClose={closeDetail} title={selected?.title || 'جزئیات تیکت'}>
-        {selected ? <div className="form-stack"><p>{selected.description}</p>{selected.replies?.map(reply => <article key={reply.id}><strong>پاسخ پشتیبانی — {new Date(reply.createdAt).toLocaleString('fa-IR')}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{reply.body}</p></article>)}<strong>سرور مربوطه: {selected.relatedServer?.name ?? 'سفارشی ندارم'}</strong>
-          {selected.relatedServer ? <><CopyableIp value={selected.relatedServer.ip} />{!selected.serverId ? <p>این سرور حذف شده است؛ اطلاعات زمان ثبت درخواست نگه داشته شده است.</p> : null}</> : null}</div>
+        {selected ? <div className="form-stack">
+          {selected.description && <article><strong>پیام شما{selected.createdAt && ` — ${formatFaDateTime(selected.createdAt)}`}</strong><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selected.description}</p></article>}
+          {selected.replies?.map(reply => <article key={reply.id}><strong>{reply.fromCustomer ? 'پیام شما' : 'پاسخ پشتیبانی'} — <time dateTime={reply.createdAt}>{formatFaDateTime(reply.createdAt)}</time></strong><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{reply.body}</p></article>)}
+          <strong>سرور مربوطه: {selected.relatedServer?.name ?? 'سفارشی ندارم'}</strong>
+          {selected.relatedServer ? <><CopyableIp value={selected.relatedServer.ip} />{!selected.serverId ? <p>این سرور حذف شده است؛ اطلاعات زمان ثبت درخواست نگه داشته شده است.</p> : null}</> : null}
+          <TicketReplyForm key={selected.id} ticket={selected} onNew={() => { closeDetail(); setModalOpen(true) }} onSent={() => {
+            linked.refetch(); refreshTickets(); refreshSummary()
+          }} />
+        </div>
           : linked.error ? <QueryError message={linked.error} onRetry={linked.refetch} /> : <LoadingState label="در حال دریافت تیکت…" />}
       </Modal>
     </div>
   )
+}
+
+function TicketReplyForm({ ticket, onSent, onNew }: { ticket: Ticket; onSent: () => void; onNew: () => void }) {
+  const [body, setBody] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const request = useRef<{ body: string; id: string } | null>(null), lock = useRef(false)
+  const send = async (event: FormEvent) => {
+    event.preventDefault()
+    const message = body.trim()
+    if (!message || lock.current || ticket.status === 'closed') return
+    if (request.current?.body !== message) request.current = { body: message, id: crypto.randomUUID() }
+    lock.current = true
+    setBusy(true); setError('')
+    try {
+      await replyToTicket(ticket.id, { requestId: request.current.id, body: message })
+      request.current = null; setBody(''); onSent()
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'ارسال پیام ناموفق بود.') }
+    finally { lock.current = false; setBusy(false) }
+  }
+  if (ticket.status === 'closed') return <div className="form-stack"><p>این تیکت بسته است. برای ادامهٔ پیگیری تیکت جدید ثبت کنید.</p><Button onClick={onNew}>تیکت جدید</Button></div>
+  return <form className="form-stack" onSubmit={send}>
+    <label className="field"><span className="field__label">پیام شما</span><textarea className="textarea" rows={4} value={body} required maxLength={10000} disabled={busy} onChange={event => setBody(event.target.value)} /></label>
+    {error && <p role="alert">{error}</p>}
+    <Button type="submit" disabled={busy || !body.trim()}>ارسال پیام</Button>
+  </form>
 }

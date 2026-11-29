@@ -2,6 +2,10 @@ import nodemailer from 'nodemailer'
 import type { Socket } from 'node:net'
 import { getConfig, isProduction } from '../../config.js'
 
+export function brandedSmtpFrom(value: string) {
+  return { name: 'پارس سرور', address: value.trim().match(/<([^<>]+)>$/)?.[1]?.trim() ?? value.trim() }
+}
+
 export function smtpTransport(config: ReturnType<typeof getConfig>, connection?: Socket, authenticate = true) {
   return nodemailer.createTransport({
     host: config.SMTP_HOST,

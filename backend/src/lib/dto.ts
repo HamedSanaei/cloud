@@ -83,6 +83,9 @@ export function transactionToDto(tx: {
   createdAt: Date
   balanceAfterRial: number
   scheduledAt?: Date | null
+  serviceName?: string | null
+  invoiceNumber?: string | null
+  renewal?: { invoiceId: string; invoiceNumber: string; serverName: string | null; subscriptionId: string | null; periodStart: string | null; periodEnd: string | null }
   walletId?: string
   referenceType?: string | null
   referenceId?: string | null
@@ -97,6 +100,9 @@ export function transactionToDto(tx: {
     amountRial: tx.amountRial,
     date: tx.createdAt.toISOString(),
     ...(tx.scheduledAt ? { scheduledAt: tx.scheduledAt.toISOString() } : {}),
+    ...(tx.serviceName ? { serviceName: tx.serviceName } : {}),
+    ...(tx.invoiceNumber ? { invoiceNumber: tx.invoiceNumber } : {}),
+    ...(tx.renewal ? { renewal: tx.renewal } : {}),
     wallet,
     walletId: tx.walletId,
     referenceType: tx.referenceType,

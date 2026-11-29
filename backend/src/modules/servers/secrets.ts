@@ -1,5 +1,5 @@
 import { hkdfSync } from 'node:crypto'
-import { and, eq, gt, isNull, lte, isNotNull } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, isNotNull, or, inArray } from 'drizzle-orm'
 import type { DbClient, DbOrTx } from '../../db/index.js'
 import { providerOperations, servers, serverSecrets } from '../../db/schema.js'
 import { getConfig } from '../../config.js'
@@ -15,8 +15,8 @@ export function decryptOutput(value: string, aad: string) { return unseal(Buffer
 export async function purgeExpiredServerSecrets(db: DbClient) {
   await db.update(serverSecrets).set({ encrypted: null }).where(and(lte(serverSecrets.expiresAt, new Date()), isNotNull(serverSecrets.encrypted)))
 }
-export async function sealServerSecret(tx: DbOrTx, server: typeof servers.$inferSelect, operation: typeof providerOperations.$inferSelect, value: string) {
-  const sessionId = (operation.requestMetadata as { sessionId?: string })?.sessionId
+export async function sealServerSecret(tx: DbOrTx, server: typeof servers.$inferSelect, operation: typeof providerOperations.$inferSelect, value: string,
+  sessionId = (operation.requestMetadata as { sessionId?: string })?.sessionId) {
   if (!sessionId) return // System-initiated work cannot expose a password to an arbitrary session.
   const aad = `${server.userId}:${server.id}:${operation.id}`
   await tx.insert(serverSecrets).values({ userId: server.userId, serverId: server.id, sessionId, operationId: operation.id, kind: 'password',
@@ -26,9 +26,18 @@ export async function claimServerPassword(db: DbClient, user: SessionUser, serve
   const server = await getServerForUser(db, user.id, serverId)
   if (server.terminatedAt) throw new ConflictError('سرور حذف شده است')
   return db.transaction(async tx => {
-    const operation = await tx.query.providerOperations.findFirst({ where: t => and(eq(t.id, operationId), eq(t.referenceId, server.id), eq(t.status, 'succeeded')) })
+    const operation = await tx.query.providerOperations.findFirst({ where: t => and(eq(t.id, operationId), eq(t.status, 'succeeded'),
+      or(and(eq(t.referenceId, server.id), eq(t.referenceType, 'server')),
+        and(eq(t.referenceId, server.orderId), eq(t.referenceType, 'order'), eq(t.kind, 'provision')))) })
     if (!operation) throw new ConflictError('ابتدا نتیجهٔ نهایی عملیات باید تأیید شود')
-    const [secret] = await tx.select().from(serverSecrets).where(and(eq(serverSecrets.operationId, operationId), eq(serverSecrets.userId, user.id), eq(serverSecrets.sessionId, user.sessionId), eq(serverSecrets.kind, 'password'), isNull(serverSecrets.claimedAt), gt(serverSecrets.expiresAt, new Date()))).for('update')
+    if (operation.kind === 'provision') {
+      const [ready] = await tx.select({ id: servers.id }).from(servers).where(and(eq(servers.id, server.id), eq(servers.userId, user.id),
+        eq(servers.status, 'active'), isNotNull(servers.activatedAt), isNull(servers.terminatedAt))).for('update')
+      const replacement = await tx.query.providerOperations.findFirst({ where: t => and(eq(t.referenceId, server.id),
+        eq(t.referenceType, 'server'), inArray(t.action, ['rebuild', 'reset_password'])), columns: { id: true } })
+      if (!ready || replacement) throw new ConflictError('رمز اولیه دیگر در دسترس نیست.')
+    }
+    const [secret] = await tx.select().from(serverSecrets).where(and(eq(serverSecrets.operationId, operationId), eq(serverSecrets.serverId, server.id), eq(serverSecrets.userId, user.id), eq(serverSecrets.sessionId, user.sessionId), eq(serverSecrets.kind, 'password'), isNull(serverSecrets.claimedAt), gt(serverSecrets.expiresAt, new Date()))).for('update')
     if (!secret?.encrypted) throw new ConflictError('رمز در این نشست قابل دریافت نیست یا قبلاً مشاهده شده است؛ پس از بررسی وضعیت می‌توانید آن را بازنشانی کنید')
     const password = decryptOutput(secret.encrypted, `${user.id}:${server.id}:${operationId}`)
     await tx.update(serverSecrets).set({ encrypted: null, claimedAt: new Date() }).where(eq(serverSecrets.id, secret.id))

@@ -10,6 +10,7 @@ export interface ServerOperation {
   id: string; action: ServerOperationAction; status: 'queued' | 'dispatching' | 'provider_accepted' | 'confirmed' | 'outcome_unknown' | 'failed'
   actionId: number | null; createdAt: string; updatedAt: string; completedAt: string | null; message: string | null
   needsOperator?: boolean
+  lastCheckedAt?: string
   primaryIpv4?: { oldIp: string; newIp: string | null; step: string | null; feeRial: number; ledgerId: string; refundId: string | null }
   resize?: { powerBefore: string | null; powerAfter: string; startedAfterResize: boolean }
 }
@@ -30,6 +31,7 @@ export interface ServerDetail extends Server {
   resizeBlock?: ServerAccessBlock | null
   consoleBlock?: ServerAccessBlock | 'browser_session_required' | null
   primaryIpv4?: PrimaryIpv4Quote
+  initialPasswordOperationId?: string
   operations: ServerOperation[]; credentials: Array<{ operationId: string | null; claimedAt: string | null; acknowledgedAt: string | null }>
 }
 export interface ResizeOption { type: string; architecture: string; storageType: string; vcpu: number; memoryMb: number; diskGb: number; available: boolean; offerId: string }

@@ -78,7 +78,7 @@ it('shows a localized error and revokes the grant when the upstream connection f
   expect(create().disabled).toBe(false)
 })
 
-it('revokes a grant that arrives after leaving the console tab and never creates a viewer for it', async () => {
+it('revokes a grant that arrives after leaving the server page and never creates a viewer for it', async () => {
   let resolve!: (value: ReturnType<typeof grant>) => void
   vi.mocked(requestServerConsole).mockReturnValue(new Promise(done => { resolve = done }))
   const view = open()
@@ -88,6 +88,22 @@ it('revokes a grant that arrives after leaving the console tab and never creates
   await act(async () => resolve(grant()))
   expect(revokeServerConsole).toHaveBeenCalledWith('test-server', 'grant-1')
   expect(viewers).toHaveLength(0)
+})
+
+it('retains an active session while the browser tab is hidden and closes it on page exit', async () => {
+  const view = open()
+  fireEvent.click(create())
+  await waitFor(() => expect(viewers).toHaveLength(1))
+  act(() => viewers[0].dispatchEvent(new Event('connect')))
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  fireEvent(document, new Event('visibilitychange'))
+  expect(viewers[0].disconnect).not.toHaveBeenCalled()
+  visibility.mockReturnValue('visible')
+  fireEvent(document, new Event('visibilitychange'))
+  expect(screen.getByRole('status').textContent).toContain('کنسول متصل است')
+  expect(requestServerConsole).toHaveBeenCalledOnce()
+  view.unmount()
+  expect(viewers[0].disconnect).toHaveBeenCalledOnce()
 })
 
 it('explains the operation lock next to Create and links to the available recovery action', () => {

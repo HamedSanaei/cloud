@@ -136,13 +136,20 @@ export interface LegacyPowerEvidence { state: string; candidates: ServerActionEv
 const legacyPowerPath = (serverId: string, operationId: string) =>
   `/admin/console/servers/${encodeURIComponent(serverId)}/legacy-power/${encodeURIComponent(operationId)}`
 export interface ListFilters { page: number; search: string; status: string; limit?: number }
+export type AdminTicket = Ticket & { ownerEmail: string; preview?: string }
+export type AdminTicketDetail = Omit<AdminTicket, 'replies'> & { createdAt: string; replies: Array<{ id: string; body: string; sender: string; createdAt: string; fromCustomer: boolean }> }
 const prefix = '/admin/console'
 const fetchData = async <T>(path: string): Promise<T> =>
   (await apiGet<{ data: T }>(prefix + path, { timeoutMs: 25000 })).data
 const listQuery = ({ page, search, status, limit = 20 }: ListFilters) =>
   '?' + new URLSearchParams({ page: String(page), limit: String(limit), search: search.trim(), status }).toString()
 export const adminApi = {
-  tickets: (filter: ListFilters) => fetchData<Paged<Ticket & { ownerEmail: string }>>('/tickets' + listQuery(filter)),
+  tickets: (filter: ListFilters) => fetchData<Paged<AdminTicket>>('/tickets' + listQuery(filter)),
+  ticket: (id: string) => fetchData<AdminTicketDetail>('/tickets/' + encodeURIComponent(id)),
+  actOnTicket: (id: string, input: { requestId: string; reply?: string; close?: true }) =>
+    apiPost(prefix + '/tickets/' + encodeURIComponent(id) + '/action', input),
+  createTicket: (input: { requestId: string; userId: string; department: string; title: string; body: string }) =>
+    apiPost<{ data: Ticket }>(prefix + '/tickets', input),
   providers: () => fetchData<Array<{ id: string; name: string; enabled: boolean; configured: boolean }>>('/providers'),
   setProviderSales: (id: string, enabled: boolean) => apiPatch(prefix + '/providers/' + encodeURIComponent(id), { enabled }),
   overview: () => fetchData<AdminOverview>('/overview'),
