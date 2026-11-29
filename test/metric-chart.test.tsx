@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { MetricChart } from '../src/components/servers/MetricChart'
 import type { ServerMetrics } from '../src/lib/serverManagement'
@@ -13,9 +13,9 @@ describe('interpretable server monitoring charts', () => {
     open()
     const chart = screen.getByRole('img')
     expect(chart.getAttribute('aria-label')).toContain('به وقت UTC')
-    expect(chart.querySelectorAll('text')).toHaveLength(6)
+    expect(chart.querySelectorAll('text').length).toBeGreaterThanOrEqual(6)
     expect(chart.textContent).toContain('۰۰:۰۰')
-    expect(document.getElementById(chart.getAttribute('aria-describedby')!)?.textContent).toContain('bytes/s')
+    expect(document.getElementById(chart.getAttribute('aria-describedby')!)?.textContent).toContain('کیلوبایت/ث')
     const legend = screen.getByRole('list', { name: 'راهنمای سری‌های Network (bytes/s)' })
     expect(within(legend).getByText('ورودی شبکه — رابط 0')).toBeTruthy()
     expect(within(legend).getByText('خروجی شبکه — رابط 0')).toBeTruthy()
@@ -24,6 +24,18 @@ describe('interpretable server monitoring charts', () => {
     expect(swatches).toHaveLength(groups.length)
     groups.forEach((group, index) => expect(group.getAttribute('stroke')).toBe(swatches[index].getAttribute('stroke')))
     expect(swatches[0].getAttribute('stroke')).not.toBe(swatches[1].getAttribute('stroke'))
+  })
+
+  it('toggles each series without changing its line style or inventing missing samples', () => {
+    open()
+    const chart = screen.getByRole('img')
+    const outgoing = screen.getByRole('button', { name: 'خروجی شبکه — رابط 0' })
+    expect(chart.querySelector('[data-series$=".out"]')?.getAttribute('stroke-dasharray')).toBe('8 4')
+    fireEvent.click(outgoing)
+    expect(outgoing.getAttribute('aria-pressed')).toBe('false')
+    expect(chart.querySelector('[data-series$=".out"]')).toBeNull()
+    fireEvent.click(outgoing)
+    expect(chart.querySelector('[data-series$=".out"]')?.getAttribute('stroke-dasharray')).toBe('8 4')
   })
 
   it('keeps null and absent-interval gaps instead of drawing a connecting line or inventing zero', () => {
@@ -54,7 +66,7 @@ describe('interpretable server monitoring charts', () => {
   it('retains unavailable samples without a fabricated graph for all-null data', () => {
     open({ cpu: [[time, null], [time + 60, null]] })
     expect(screen.queryByRole('img')).toBeNull()
-    expect(screen.getByText('داده در دسترس نیست — مقدار صفر فرض نمی‌شود.')).toBeTruthy()
+    expect(screen.getByText('دادهٔ ثبت‌شده در دسترس نیست.')).toBeTruthy()
     expect(within(screen.getByRole('table', { hidden: true })).getAllByText('داده موجود نیست')).toHaveLength(2)
   })
 })

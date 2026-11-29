@@ -8,7 +8,8 @@ import { getServerForUser, listServersForUser, recordServerActionAudit, createSe
 import { createQuote } from '../quotes/service.js'
 import { createOrderFromQuote } from '../orders/service.js'
 import { getOffer } from '../catalog/service.js'
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
+import { providerProducts } from '../../db/schema.js'
 import { ValidationError } from '../../lib/errors.js'
 import { retailBilling } from '../pricing/periods.js'
 import type { ProviderBillingOption } from '../providers/provider.interface.js'
@@ -43,7 +44,13 @@ export const registerServerRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asy
       listServersForUser(db, user.id, { limit }), loadFundingFleet(db, user.id), pendingProvisioningRows(db, user.id, limit),
     ])
     const data = [...pending, ...rows.map(server => serverToDto(server, serverPowerPolicy(server, fleet)))]
-    return { data: data.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id)).slice(0, query.limit) }
+    const page = data.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id)).slice(0, query.limit)
+    const productIds = [...new Set(page.flatMap(server => server.serverType ? [server.serverType] : []))]
+    const products = productIds.length ? await db.select({ provider: providerProducts.provider, code: providerProducts.providerProductId,
+      name: providerProducts.name }).from(providerProducts).where(inArray(providerProducts.providerProductId, productIds))
+      .orderBy(asc(providerProducts.name)) : []
+    const names = new Map(products.map(product => [product.provider + '/' + product.code, product.name]))
+    return { data: page.map(server => ({ ...server, planName: names.get(server.provider + '/' + server.serverType) })) }
   })
 
   app.get('/servers/provisioning/search', async (request, reply) => {

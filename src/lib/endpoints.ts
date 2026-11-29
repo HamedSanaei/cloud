@@ -271,13 +271,20 @@ async function listCustomerHistory<T>(path: string, filters: HistoryFilters): Pr
   if (noApi()) return { items: [] }
   const params = new URLSearchParams({ search: filters.search, status: filters.status, offset: String(filters.offset) })
   if (filters.department && filters.department !== 'all') params.set('department', filters.department)
-  const url = filters.search || filters.status !== 'all' || filters.offset || params.has('department') ? `${path}?${params}` : path
+  if (filters.serverId) params.set('serverId', filters.serverId)
+  const url = filters.serverId || filters.search || filters.status !== 'all' || filters.offset || params.has('department') ? `${path}?${params}` : path
   const payload = await apiGet<{ data: T[]; pagination?: HistoryPage<T>['pagination'] }>(url)
   return { items: unwrapList<T>(payload), pagination: payload.pagination }
 }
 
 export const listFinancialDocuments = (type: 'invoice' | 'charge', filters: HistoryFilters) =>
   listCustomerHistory<Invoice | ChargeRequest>(type === 'invoice' ? '/invoices' : '/charge-requests', filters)
+
+export const getInvoiceServers = async () => noApi() ? [] :
+  (await apiGet<{ data: Array<{ id: string; name: string; ip: string | null }> }>('/invoices/servers')).data
+
+export const getWalletDeposit = async (id: string) =>
+  (await apiGet<{ data: ChargeRequest }>('/charge-requests/' + encodeURIComponent(id))).data
 
 export async function getInvoice(id: string) {
   return (await apiGet<{ data: Invoice }>('/invoices/' + encodeURIComponent(id))).data

@@ -122,9 +122,14 @@ export function invoiceToDto(invoice: {
   createdAt: Date
   dueAt: Date
   paidAt?: Date | null
+  issuedAt?: Date
   snapshot?: unknown
 }, now = new Date()) {
-  const entries = (invoice.snapshot as { traffic?: unknown } | null)?.traffic
+  const snapshot = invoice.snapshot as { traffic?: unknown; billingInterval?: string; periodStart?: string; periodEnd?: string; totalRial?: number } | null
+  const entries = snapshot?.traffic
+  const billingPeriod = snapshot?.billingInterval && snapshot.periodStart && snapshot.periodEnd &&
+    Number.isFinite(Date.parse(snapshot.periodStart)) && Date.parse(snapshot.periodEnd) > Date.parse(snapshot.periodStart)
+    ? { interval: snapshot.billingInterval, start: snapshot.periodStart, end: snapshot.periodEnd, baseRial: snapshot.totalRial } : undefined
   const traffic = Array.isArray(entries) ? entries.map(entry => ({ month: entry.month, previousOutgoingBytes: entry.previousOutgoingBytes,
     outgoingBytes: entry.outgoingBytes, includedBytes: entry.includedBytes, blocks: entry.blocks, fxRate: entry.fxRate, fxAt: entry.fxAt,
     taxRial: entry.taxRial, totalRial: entry.totalRial })) : []
@@ -135,7 +140,8 @@ export function invoiceToDto(invoice: {
     amount: invoice.totalRial / 10,
     amountRial: invoice.totalRial,
     status: mapInvoiceStatus(invoice.status, invoice.dueAt, now),
-    date: invoice.createdAt.toISOString(),
+    date: (invoice.issuedAt ?? invoice.createdAt).toISOString(),
+    billingPeriod,
     dueAt: invoice.dueAt.toISOString(),
     paidAt: invoice.paidAt?.toISOString() ?? null,
     ...(traffic.length ? { traffic } : {}),

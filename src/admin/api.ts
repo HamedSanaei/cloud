@@ -136,16 +136,26 @@ export interface LegacyPowerEvidence { state: string; candidates: ServerActionEv
 const legacyPowerPath = (serverId: string, operationId: string) =>
   `/admin/console/servers/${encodeURIComponent(serverId)}/legacy-power/${encodeURIComponent(operationId)}`
 export interface ListFilters { page: number; search: string; status: string; limit?: number }
-export type AdminTicket = Ticket & { ownerEmail: string; preview?: string }
+export type AdminTicket = Ticket & { ownerId: string; ownerEmail: string; preview?: string }
 export type AdminTicketDetail = Omit<AdminTicket, 'replies'> & { createdAt: string; replies: Array<{ id: string; body: string; sender: string; createdAt: string; fromCustomer: boolean }> }
 const prefix = '/admin/console'
 const fetchData = async <T>(path: string): Promise<T> =>
   (await apiGet<{ data: T }>(prefix + path, { timeoutMs: 25000 })).data
+export const adminInboxChanged = 'admin-inbox-changed'
+async function readDetail<T>(path: string) {
+  const data = await fetchData<T>(path)
+  window.dispatchEvent(new Event(adminInboxChanged))
+  return data
+}
 const listQuery = ({ page, search, status, limit = 20 }: ListFilters) =>
   '?' + new URLSearchParams({ page: String(page), limit: String(limit), search: search.trim(), status }).toString()
 export const adminApi = {
+  inbox: () => fetchData<Record<'tickets' | 'orders' | 'users' | 'servers', number>>('/inbox'),
+  ticketEmailRecipients: () => fetchData<string[]>('/ticket-email-recipients'),
+  saveTicketEmailRecipients: async (emails: string[]) =>
+    (await apiPatch<{ data: string[] }>(prefix + '/ticket-email-recipients', { emails })).data,
   tickets: (filter: ListFilters) => fetchData<Paged<AdminTicket>>('/tickets' + listQuery(filter)),
-  ticket: (id: string) => fetchData<AdminTicketDetail>('/tickets/' + encodeURIComponent(id)),
+  ticket: (id: string) => readDetail<AdminTicketDetail>('/tickets/' + encodeURIComponent(id)),
   actOnTicket: (id: string, input: { requestId: string; reply?: string; close?: true }) =>
     apiPost(prefix + '/tickets/' + encodeURIComponent(id) + '/action', input),
   createTicket: (input: { requestId: string; userId: string; department: string; title: string; body: string }) =>
@@ -154,15 +164,15 @@ export const adminApi = {
   setProviderSales: (id: string, enabled: boolean) => apiPatch(prefix + '/providers/' + encodeURIComponent(id), { enabled }),
   overview: () => fetchData<AdminOverview>('/overview'),
   users: (filter: ListFilters) => fetchData<Paged<AdminUser>>('/users' + listQuery(filter)),
-  user: (id: string) => fetchData<AdminUserDetail>('/users/' + encodeURIComponent(id)),
+  user: (id: string) => readDetail<AdminUserDetail>('/users/' + encodeURIComponent(id)),
   userAccountAction: (id: string, action: 'block' | 'delete_data', reason: string) =>
     apiPost(prefix + '/users/' + encodeURIComponent(id) + '/account-action', { action, confirm: id, reason }),
   userServers: (id: string, filter: ListFilters) => fetchData<Paged<AdminServer>>('/users/' + encodeURIComponent(id) + '/servers' + listQuery(filter)),
   orders: (filter: ListFilters) => fetchData<Paged<AdminOrder>>('/orders' + listQuery(filter)),
-  order: (id: string) => fetchData<AdminOrderDetail>('/orders/' + encodeURIComponent(id)),
+  order: (id: string) => readDetail<AdminOrderDetail>('/orders/' + encodeURIComponent(id)),
   servers: (filter: ListFilters) => fetchData<Paged<AdminServer>>('/servers' + listQuery(filter)),
   hetznerInventory: async () => (await apiGet<{ data: HetznerFleet }>(prefix + '/hetzner/inventory', { timeoutMs: 120000 })).data,
-  server: (id: string) => fetchData<AdminServerDetail>('/servers/' + encodeURIComponent(id)),
+  server: (id: string) => readDetail<AdminServerDetail>('/servers/' + encodeURIComponent(id)),
   legacyPowerEvidence: async (serverId: string, operationId: string) => (await apiGet<{ data: LegacyPowerEvidence }>(legacyPowerPath(serverId, operationId), { timeoutMs: 65_000 })).data,
   resolveLegacyPower: (serverId: string, operationId: string, actionId: number, note: string) =>
     apiPost(legacyPowerPath(serverId, operationId), { actionId, note }, { timeoutMs: 65_000 }),

@@ -15,6 +15,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.replace(/^\/api/, '').split('?')[0]
     requests.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : {}, key: (init?.headers as Record<string, string>)?.['idempotency-key'] })
+    if (path === '/auth/operation-email/channels') return Response.json({ data: { email: 'f***@example.test', sms: null } })
     if (path === '/auth/operation-email/start') return Response.json({ data: { token: 'fixture-email-code', destination: 'f***@example.test', expiresIn: 300, resendAfter: 0 } })
     return new Response(JSON.stringify(fixture(path)), { headers: { 'content-type': 'application/json' } })
   }))
@@ -65,7 +66,7 @@ describe('Penpot routes with canonical integration ENABLED', () => {
     for (const text of [invoice.number, 'INV-۲۰۲۶۱۱-۱۲۳۴۵۶', 'INV-٢٠٢٦١١-١٢٣٤٥٦', 'ساعتی']) {
       await user.clear(search)
       await user.type(search, text)
-      expect(screen.getByRole('cell', { name: invoice.number })).toBeTruthy()
+      expect(screen.getByRole('link', { name: 'مشاهدهٔ فاکتور ' + invoice.number })).toBeTruthy()
     }
   })
 
@@ -240,14 +241,14 @@ describe('Penpot routes with canonical integration ENABLED', () => {
   })
   it('keeps the empty charge-request action connected to the shared wallet', async () => {
     open('/charge-requests')
-    await screen.findByRole('heading', { name: 'درخواست شارژی یافت نشد' })
+    await screen.findByRole('heading', { name: 'هنوز واریزی برای پیگیری ثبت نشده است.' })
     const card = within(document.querySelector('.resource-empty-card') as HTMLElement)
     expect(card.getByRole('link', { name: 'شارژ کیف پول' }).getAttribute('href')).toBe('/wallet')
     expect(requests.filter(request => request.method === 'POST')).toHaveLength(0)
   })
   it.each([
     ['/dashboard', 'خوش آمدید 👋'], ['/wallet', 'کیف پول 💰'], ['/invoices', 'فاکتورها 📄'],
-    ['/charge-requests', 'درخواست‌های شارژ 💳'], ['/servers', 'مدیریت سرورها'], ['/servers/create', 'ایجاد سرور جدید'],
+    ['/charge-requests', 'پیگیری واریز به کیف پول'], ['/servers', 'مدیریت سرورها'], ['/servers/create', 'ایجاد سرور جدید'],
     ['/tickets', 'تیکت‌ها'], ['/ips', 'مدیریت آی‌پی‌ها'], ['/traffic-packages', 'بسته ترافیک 📦'],
     ['/domains', 'مدیریت دامنه‌ها'], ['/domains/register', 'ثبت دامنه جدید'],
     ['/profile/update', 'پروفایل کاربری 👤'], ['/sessions', 'نشست‌های فعال 🔐'], ['/settings', 'تنظیمات'],

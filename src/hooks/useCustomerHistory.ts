@@ -8,6 +8,7 @@ export interface HistoryFilters {
   status: string
   offset: number
   department?: string
+  serverId?: string
 }
 
 export interface HistoryPage<T> {
@@ -29,11 +30,12 @@ export function useCustomerHistory<T extends HistoryPage<unknown>>(
   const requestSearch = remote ? settledSearch : ''
   const requestStatus = remote ? filters.status : 'all'
   const requestDepartment = remote && filters.department !== 'all' ? filters.department : undefined
+  const requestServerId = remote ? filters.serverId : undefined
   const query = useApiQuery(async () => {
-    const result = await load({ search: requestSearch, status: requestStatus, department: requestDepartment, offset })
+    const result = await load({ search: requestSearch, status: requestStatus, department: requestDepartment, serverId: requestServerId, offset })
     setSupportsPagination(!!result.pagination)
     return result
-  }, [scope, requestSearch, requestStatus, requestDepartment, offset])
+  }, [scope, requestSearch, requestStatus, requestDepartment, requestServerId, offset])
   const nextOffset = query.data?.pagination?.nextOffset
   return {
     ...query, search, loading: query.loading || (remote && search !== settledSearch),

@@ -104,7 +104,7 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
       }
     }
     return [...fleet.entries()].filter(([key, item]) => {
-      const matchesQuery = !term || [item.name, item.datacenter, item.id, item.platformServerId, item.serverId, item.orderId,
+      const matchesQuery = !term || [item.name, item.datacenter, item.planName, item.serverType, item.id, item.platformServerId, item.serverId, item.orderId,
         item.ip, item.ipv6, item.tracking?.reference, item.tracking?.serverId, item.tracking?.orderId, item.tracking?.failure?.reference]
         .some(value => value != null && normalizeSearchText(value).includes(term)) || matchingOrders.has(key)
       const lifecycle = serverLifecycleState(item)
@@ -156,7 +156,7 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
         }
       />
       {!server && <PurchaseAvailability purchase={purchase} />}
-      <FilterPanel query={query} onQueryChange={setQuery} searchRef={searchRef} placeholder={server ? 'جستجو در سرورها...' : 'جستجو در آی‌پی، سرور یا دیتاسنتر...'} onReset={resetFilters}>
+      <FilterPanel query={query} onQueryChange={setQuery} searchRef={searchRef} placeholder={server ? 'جست‌وجو با نام سرور، IP، شناسهٔ سرور یا نام و کد پلن' : 'جستجو در آی‌پی، سرور یا دیتاسنتر...'} onReset={resetFilters}>
         <Select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="وضعیت"><option value="all">همه وضعیت‌ها</option>
           {Object.entries(ipStatusLabels).filter(([value]) => !server || value !== 'reserved').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           {server && <><option value="failed">خطای ساخت</option><option value="terminated">حذف‌شده</option></>}

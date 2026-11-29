@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../lib/apiClient'
 import { toAsciiDigits } from '../lib/format'
-import { cancelOperationEmail, startOperationEmail, type EmailChallenge, type EmailProof, type OperationIntent } from '../lib/operationEmail'
+import { useApiQuery } from '../hooks/useApiQuery'
+import { cancelOperationEmail, getOperationChannels, startOperationEmail, type OperationChannel, type EmailChallenge, type EmailProof, type OperationIntent } from '../lib/operationEmail'
 import { Button, LinkButton } from './ui/Button'
-import { Input } from './ui/FormControls'
+import { Input, Select } from './ui/FormControls'
 import { Modal } from './ui/Modal'
+import { LoadingState, QueryError } from './ui/States'
 import { EmailSpamHint } from './EmailSpamHint'
 
 export type ActiveEmailChallenge = EmailChallenge & { expires: number; resendAt: number }
-export function EmailCode({ start, submit, cancel, onToken, initialChallenge, onChallenge, children, confirmLabel = 'تأیید کد و ادامه', channel = 'email' }: {
+export function EmailCode({ start, submit, cancel, onToken, initialChallenge, onChallenge, children, confirmLabel = 'تأیید کد و ادامه', channel = 'email', selector }: {
   start: (token?: string) => Promise<EmailChallenge>; submit: (proof: EmailProof) => Promise<void>
   cancel: () => void; onToken?: (token: string) => void; initialChallenge?: ActiveEmailChallenge
-  onChallenge?: (challenge: ActiveEmailChallenge) => void; children?: ReactNode; confirmLabel?: string; channel?: 'email' | 'sms'
+  onChallenge?: (challenge: ActiveEmailChallenge) => void; children?: ReactNode; confirmLabel?: string; channel?: OperationChannel; selector?: (disabled: boolean, challenge: ActiveEmailChallenge | null) => ReactNode
 }) {
   const [challenge, setChallenge] = useState<ActiveEmailChallenge | null>(initialChallenge ?? null)
   const [now, setNow] = useState(Date.now), [code, setCode] = useState(''), [busy, setBusy] = useState(false)
@@ -43,6 +45,7 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
     onChallenge?.(issued)
   })
   return <div className="form-stack">
+    {selector?.(busy, challenge)}
     {(!challenge || now >= challenge.expires) && children}
     {challenge && <>
       <p>کد به <bdi>{challenge.destination}</bdi> فرستاده شد. {now < challenge.expires ? `${Math.ceil((challenge.expires - now) / 1000).toLocaleString('fa-IR')} ثانیه تا پایان اعتبار` : 'اعتبار کد تمام شده است.'}</p>
@@ -62,26 +65,57 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
   </div>
 }
 
-export function OperationEmail({ intent, children, execute, close, dismissOnBackdrop }: {
-  intent: OperationIntent; children?: ReactNode; execute: (proof: EmailProof) => Promise<void>; close: () => void; dismissOnBackdrop?: boolean
+export function OperationCode({ intent, execute, close, confirmLabel }: {
+  intent: OperationIntent; execute: (proof: EmailProof) => Promise<void>; close: () => void; confirmLabel?: string
 }) {
+  const contacts = useApiQuery(getOperationChannels)
+  const [selected, setSelected] = useState<OperationChannel>()
+  const [requested, setRequested] = useState<OperationChannel>()
+  const channel = selected ?? (contacts.data?.email ? 'email' : 'sms')
   const token = useRef<string>(undefined)
   const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    return () => {
+      closed.current = true
+      if (token.current) void cancelOperationEmail(token.current).catch(() => undefined)
+    }
+  }, [])
   const cancel = () => {
     closed.current = true
-    if (token.current) void cancelOperationEmail(token.current).catch(() => undefined)
     close()
   }
   const saveToken = (next: string) => {
     if (closed.current) void cancelOperationEmail(next).catch(() => undefined)
     else token.current = next
   }
+  if (contacts.loading) return <LoadingState label="در حال بررسی روش‌های تأیید…" />
+  if (contacts.error) return <QueryError message={contacts.error} onRetry={contacts.refetch} />
+  if (!contacts.data?.email && !contacts.data?.sms) return <LinkButton to="/profile/update" onClick={cancel}>تأیید شماره یا ایمیل در پروفایل</LinkButton>
+  return <EmailCode channel={requested ?? channel} start={async () => {
+    const challenge = await startOperationEmail(intent, channel)
+    setRequested(channel)
+    return challenge
+  }} submit={async proof => {
+    if (requested !== channel) throw new Error('برای روش انتخاب‌شده کد تازه درخواست کنید.')
+    await execute(proof)
+    token.current = undefined
+  }}
+    cancel={cancel} onToken={saveToken} confirmLabel={confirmLabel} selector={busy => <Select label="روش دریافت کد" value={channel} disabled={busy}
+      onChange={event => setSelected(event.target.value as OperationChannel)}>
+      {contacts.data?.email && <option value="email">ارسال کد با ایمیل · {contacts.data.email}</option>}
+      {contacts.data?.sms && <option value="sms">ارسال کد با پیامک · {contacts.data.sms}</option>}
+    </Select>} />
+}
+
+export function OperationEmail({ intent, children, execute, close, dismissOnBackdrop }: {
+  intent: OperationIntent; children?: ReactNode; execute: (proof: EmailProof) => Promise<void>; close: () => void; dismissOnBackdrop?: boolean
+}) {
   const creating = intent.action === 'create' || intent.action === 'platform_order'
-  return <Modal open trapFocus dismissOnBackdrop={dismissOnBackdrop} title={creating ? 'تأیید ساخت سرور' : 'تأیید ایمیلی عملیات سرور'} onClose={cancel}>
+  return <Modal open trapFocus dismissOnBackdrop={dismissOnBackdrop} title={creating ? 'تأیید ساخت سرور' : 'تأیید عملیات سرور'} onClose={close}>
     <div className="form-stack">
       {children}
-      <EmailCode start={() => startOperationEmail(intent)} submit={execute} cancel={cancel} onToken={saveToken}
-        confirmLabel={creating ? 'تأیید کد و ثبت سفارش' : undefined} />
+      <OperationCode intent={intent} execute={execute} close={close} confirmLabel={creating ? 'تأیید کد و ثبت سفارش' : undefined} />
     </div>
   </Modal>
 }

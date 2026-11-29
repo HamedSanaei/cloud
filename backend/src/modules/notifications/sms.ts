@@ -4,7 +4,7 @@ import type { DbClient, DbOrTx } from '../../db/index.js'
 import { smsOutbox, smsPreferences } from '../../db/schema.js'
 import { SMS_CATALOG, smsKeys, renderSms, smsSegments, type SmsKey } from '../auth/parsgreen-templates.js'
 import { maskMobile, normalizeIranMobile, sendParsGreenSms, sendSmsOtp } from '../auth/delivery.js'
-import { AppError, ConflictError, ProviderUnknownError } from '../../lib/errors.js'
+import { AppError, ConflictError, ProviderRetryableError, ProviderUnknownError } from '../../lib/errors.js'
 import { writeAudit } from '../audit/service.js'
 import { getConfig } from '../../config.js'
 
@@ -96,9 +96,11 @@ export async function dispatchSms(db: DbClient, send = sendParsGreenSms, limit =
   await db.update(smsOutbox).set({ status: 'unknown', finishedAt: new Date() }).where(and(eq(smsOutbox.status, 'sending'), lte(smsOutbox.attemptedAt, expired)))
   for (let i = 0; i < limit; i++) {
     const claimed = await db.transaction(async tx => {
-      const [row] = await tx.select().from(smsOutbox).where(eq(smsOutbox.status, 'pending')).orderBy(smsOutbox.createdAt).for('update', { skipLocked: true }).limit(1)
+      const [row] = await tx.select().from(smsOutbox)
+        .where(and(eq(smsOutbox.status, 'pending'), lte(smsOutbox.nextAttemptAt, new Date())))
+        .orderBy(smsOutbox.createdAt).for('update', { skipLocked: true }).limit(1)
       if (!row) return null
-      await tx.update(smsOutbox).set({ status: 'sending', attemptedAt: new Date() }).where(eq(smsOutbox.id, row.id))
+      await tx.update(smsOutbox).set({ status: 'sending', attemptedAt: new Date(), attempts: row.attempts + 1 }).where(eq(smsOutbox.id, row.id))
       return row
     })
     if (!claimed) break
@@ -120,8 +122,15 @@ export async function dispatchSms(db: DbClient, send = sendParsGreenSms, limit =
       try {
         await send(phone, message, { stopOnUnknown: true })
         status = 'accepted' // No handset DLR exists in this API response.
-      } catch (error) { status = error instanceof ProviderUnknownError ? 'unknown' : 'rejected' }
+      } catch (error) {
+        status = error instanceof ProviderUnknownError ? 'unknown'
+          : key === 'ticketReplied' && error instanceof ProviderRetryableError && claimed.attempts < 3 ? 'pending'
+            : 'rejected'
+      }
     })
-    await db.update(smsOutbox).set({ status, finishedAt: new Date() }).where(eq(smsOutbox.id, claimed.id))
+    await db.update(smsOutbox).set(status === 'pending'
+      ? { status, nextAttemptAt: new Date(Date.now() + 60_000 * 2 ** claimed.attempts) }
+      : { status, finishedAt: new Date() })
+      .where(and(eq(smsOutbox.id, claimed.id), eq(smsOutbox.status, 'sending')))
   }
 }

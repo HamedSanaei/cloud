@@ -1,4 +1,5 @@
 import { enqueueSms, dispatchSms } from '../notifications/sms.js'
+import { dispatchTicketCreatedEmails } from '../tickets/admin-email.js'
 import { dispatchTicketReplyEmails } from '../tickets/email.js'
 import { dispatchServerActivationEmails, enqueueServerActivationEmail } from '../servers/activation-email.js'
 import { quotedHetznerTraffic } from '../pricing/hetzner-traffic.js'
@@ -558,10 +559,11 @@ export async function handleServerSync(ctx: HandlerContext, data: { serverId?: s
     const delivery = await Promise.allSettled([
       sweepSmsEvents(db).then(() => dispatchSms(db)),
       dispatchTicketReplyEmails(db),
+      dispatchTicketCreatedEmails(db),
       dispatchServerActivationEmails(db),
     ])
     for (const [index, result] of delivery.entries()) {
-      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'activation-email'][index] }, 'notification dispatch failed')
+      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'admin-ticket-email', 'activation-email'][index] }, 'notification dispatch failed')
     }
     await purgeExpiredServerSecrets(db)
     const pending = await db.query.servers.findMany({ where: (t) => inArray(t.status, ['provisioning', 'active', 'suspended']) })

@@ -1,3 +1,7 @@
+import { useEffect } from 'react'
+import { useApiQuery } from '../hooks/useApiQuery'
+import { adminApi, adminInboxChanged } from './api'
+import { formatCount } from '../lib/format'
 import { isActiveAdmin, isSuperAdmin } from '../../backend/src/contracts/account-role'
 import { ClipboardList, Gauge, HardDrive, Home, LogOut, ShieldCheck, Users, XCircle, Globe, LifeBuoy, Settings2, Moon, Sun } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
@@ -28,6 +32,26 @@ export function AdminLayout() {
   const { user, loading, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
+
+  const allowed = isActiveAdmin(user)
+  const inbox = useApiQuery(() => allowed ? adminApi.inbox() : Promise.resolve(null), [allowed, user?.id, location.pathname, location.search])
+  const refreshInbox = inbox.refetch
+  useEffect(() => {
+    if (!allowed) return
+    const refresh = () => { if (document.visibilityState !== 'hidden') refreshInbox() }
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener(adminInboxChanged, refresh)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener(adminInboxChanged, refresh)
+    }
+  }, [allowed, refreshInbox])
+  const badge = (to: string) => {
+    const count = inbox.data?.[to.slice('/admin/'.length) as keyof NonNullable<typeof inbox.data>] ?? 0
+    return count > 0 && <span className="admin-inbox-badge" aria-label={`${formatCount(count)} مورد جدید`}>{formatCount(count)}</span>
+  }
 
   if (loading) return <div className="route-loader" role="status"><span /><p>در حال بررسی دسترسی مدیر…</p></div>
   if (!user) return <AuthPage intent="login" adminEntry />
@@ -60,7 +84,7 @@ export function AdminLayout() {
           {visibleNav.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end}
               className={({ isActive }) => `admin-nav-link ${isActive ? 'admin-nav-link--active' : ''}`}>
-              <Icon size={19} strokeWidth={1.85} /><span>{label}</span>
+              <Icon size={19} strokeWidth={1.85} /><span>{label}</span>{badge(to)}
             </NavLink>
           ))}
         </nav>
@@ -81,7 +105,7 @@ export function AdminLayout() {
       <nav className="admin-bottom-nav" aria-label="ناوبری موبایل پنل مدیریت">
         {visibleNav.map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end} className={({ isActive }) => `admin-bottom-nav__link ${isActive ? 'is-active' : ''}`}>
-            <Icon size={21} strokeWidth={1.7} /><span>{label}</span>
+            <Icon size={21} strokeWidth={1.7} /><span>{label}</span>{badge(to)}
           </NavLink>
         ))}
       </nav>

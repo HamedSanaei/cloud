@@ -46,26 +46,33 @@ try {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 950 })
       await page.goto(`${origin}/servers/${detailServer.id}?tab=monitoring`)
-      const chart = page.locator('.server-chart').filter({ has: page.getByRole('heading', { name: 'Network (bytes/s)', exact: true }) })
+      const chart = page.locator('.server-chart').filter({ has: page.getByRole('heading', { name: 'نرخ انتقال دادهٔ شبکه', exact: true }) })
       await chart.getByRole('img').waitFor()
       await chart.locator('summary').click()
       assert.equal(await chart.locator('thead th').count(), 3)
       assert.match(await chart.getByRole('img').getAttribute('aria-label'), /به وقت ایران/)
       const colors = await chart.evaluate(card => ({ plot: [...card.querySelectorAll('g[data-series]')].map(e => getComputedStyle(e).stroke), legend: [...card.querySelectorAll('.server-chart-legend line')].map(e => getComputedStyle(e).stroke) }))
       assert.deepEqual(colors.plot, colors.legend)
+      const graph = chart.getByRole('img')
+      await graph.hover({ position: { x: (await graph.boundingBox()).width / 2, y: 32 } })
+      await chart.getByRole('tooltip').getByText(/ورودی شبکه/).waitFor()
+      const outgoing = chart.getByRole('button', { name: /خروجی شبکه/ })
+      await outgoing.click()
+      assert.equal(await chart.locator('g[data-series$=".out"]').count(), 0)
+      await outgoing.click()
       await chart.screenshot({ path: `.vite/monitoring-review/${theme}-${width}-1h.png` })
       for (const [window, count] of [['6h', '۷۲'], ['24h', '۲۸۸']]) {
         await page.getByRole('combobox', { name: 'بازهٔ زمانی' }).selectOption(window)
         await chart.getByRole('img').waitFor()
         await page.waitForFunction(text => document.querySelector('.server-chart-samples summary')?.textContent.includes(text), count)
       }
-      const cpu = page.locator('.server-chart').filter({ has: page.getByRole('heading', { name: 'CPU (%)', exact: true }) })
-      const scale = cpu.getByRole('checkbox', { name: /نمای جزئی CPU/ })
+      const cpu = page.locator('.server-chart').filter({ has: page.getByRole('heading', { name: 'مصرف پردازنده', exact: true }) })
+      const scale = cpu.getByRole('checkbox', { name: /نمای جزئی پردازنده/ })
       assert.equal(await scale.isChecked(), true)
       assert.ok(await cpu.locator('path').count() > 1, 'Samples must preserve gaps in the chart')
       await scale.uncheck()
-      assert.match(await cpu.locator('.server-chart-scale').innerText(), /۱۰۰/)
-      const contrast = await cpu.locator('.server-chart-stats').evaluate(stats => {
+      assert.match(await cpu.locator('.server-chart-axis').allTextContents().then(labels => labels.join(' ')), /۱۰۰/)
+      const contrast = await cpu.locator('.server-chart-legend small').evaluate(stats => {
         const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).reduce((sum, channel, index) => {
           const value = channel / 255
           return sum + [0.2126, 0.7152, 0.0722][index] * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
@@ -97,12 +104,12 @@ try {
   for (const text of ['1 vCPU', '1024 MB', '20 GB']) assert.ok(await page.getByText(text, { exact: true }).isVisible())
   deleted = false
   await page.goto(`${origin}/servers/${detailServer.id}?tab=network`)
-  for (const [button, intent] of [['تغییر حفاظت حذف', 'فعال‌سازی حفاظت حذف'], ['تغییر حفاظت Rebuild', 'فعال‌سازی حفاظت نصب مجدد (Rebuild)']]) {
+  for (const [button, intent] of [['تغییر حفاظت حذف', 'فعال‌سازی حفاظت حذف'], ['تغییر حفاظت در برابر نصب مجدد', 'فعال‌سازی حفاظت نصب مجدد (Rebuild)']]) {
     await page.getByRole('button', { name: button }).click()
     const dialog = page.getByRole('dialog')
     assert.ok(await dialog.getByRole('heading', { name: intent, exact: true }).isVisible())
     assert.equal(await dialog.evaluate(element => element.scrollWidth > element.clientWidth), false, 'Protection dialog must not clip its action label')
-    await dialog.screenshot({ path: `.vite/monitoring-review/protection-${button.includes('Rebuild') ? 'rebuild' : 'delete'}.png` })
+    await dialog.screenshot({ path: `.vite/monitoring-review/protection-${button.includes('نصب مجدد') ? 'rebuild' : 'delete'}.png` })
     await dialog.getByRole('button', { name: 'انصراف' }).click()
   }
   assert.deepEqual(mutations, [])

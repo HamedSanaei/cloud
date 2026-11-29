@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { adminApi } from './api'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { Button } from '../components/ui/Button'
@@ -18,11 +18,24 @@ export function AdminTickets() {
   const lock = useRef(false)
   const [reply, setReply] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [page, setPage] = useState(1), [status, setStatus] = useState('')
-  const [selected, setSelected] = useState<{ id: string; title: string } | null>(null)
+  const [params, setParams] = useSearchParams()
+  const selectedId = params.get('ticket')
+  const setSelected = (ticket: { id: string } | null) => setParams(current => {
+    const next = new URLSearchParams(current)
+    if (ticket) next.set('ticket', ticket.id); else next.delete('ticket')
+    return next
+  })
   const [creating, setCreating] = useState(false)
   const tickets = useApiQuery(() => adminApi.tickets({ page, status, search: '' }), [page, status])
-  const detail = useApiQuery(() => selected ? adminApi.ticket(selected.id) : Promise.resolve(null), [selected?.id])
-  const current = detail.data?.id === selected?.id ? detail.data : null
+  const detail = useApiQuery(() => selectedId ? adminApi.ticket(selectedId) : Promise.resolve(null), [selectedId])
+  const current = detail.data?.id === selectedId ? detail.data : null
+  const groups = new Map<string, NonNullable<typeof tickets.data>['items']>()
+  for (const ticket of tickets.data?.items ?? []) {
+    const key = ticket.ownerId || ticket.ownerEmail || ticket.id
+    const group = groups.get(key)
+    if (group) group.push(ticket)
+    else groups.set(key, [ticket])
+  }
   async function act(close = false) {
     if (!current || lock.current) return
     lock.current = true
@@ -38,15 +51,18 @@ export function AdminTickets() {
   return <div className="page-stack"><h1>تیکت‌های پشتیبانی</h1>
     <Button onClick={() => setCreating(true)}>تیکت جدید برای مشتری</Button>
     <Select label="وضعیت تیکت" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}><option value="">همه</option><option value="pending">در انتظار</option><option value="review">در حال بررسی</option><option value="answered">پاسخ داده شده</option><option value="closed">بسته شده</option></Select>
-    {tickets.loading ? <p role="status">در حال دریافت…</p> : tickets.error ? <p role="alert">دریافت تیکت‌ها ناموفق بود.</p> : tickets.data?.items.map(ticket => <section className="card" key={ticket.id}>
-      <h2>{ticket.title}</h2><p>{ticket.ownerEmail}</p>
+    {tickets.loading ? <p role="status">در حال دریافت…</p> : tickets.error ? <p role="alert">دریافت تیکت‌ها ناموفق بود.</p> : [...groups].map(([ownerId, group]) => <section className="card form-stack" key={ownerId}>
+      <h2><bdi>{group[0].ownerEmail || ('حساب ' + ownerId.slice(0, 8))}</bdi></h2>
+      {group.map(ticket => <article className="info-box" key={ticket.id}>
+      <h3>{ticket.title}</h3>
       {ticket.preview && <p style={{ overflowWrap: 'anywhere' }}>{ticket.preview}</p>}
       <p>سرور مربوطه: {ticket.relatedServer?.name ?? 'بدون سرور مرتبط'}</p>
       <Button variant="secondary" onClick={() => { setSelected(ticket); setReply(''); setError('') }}>باز کردن تیکت</Button>
+      </article>)}
     </section>)}
     {!tickets.loading && tickets.data?.total === 0 && <p>تیکتی یافت نشد.</p>}
     <div className="wizard-card__footer"><Button disabled={page <= 1} onClick={() => setPage(p => p - 1)}>قبلی</Button><Button disabled={!tickets.data || page >= tickets.data.pages} onClick={() => setPage(p => p + 1)}>بعدی</Button></div>
-    <Modal open={!!selected} title={selected?.title || 'جزئیات تیکت'} onClose={() => { if (!busy) setSelected(null) }}>
+    <Modal open={!!selectedId} title={current?.title || 'جزئیات تیکت'} onClose={() => { if (!busy) setSelected(null) }}>
       {detail.loading && <p role="status">در حال دریافت گفتگو…</p>}
       {detail.error && <><p role="alert">دریافت گفتگو ناموفق بود.</p><Button onClick={detail.refetch}>تلاش دوباره</Button></>}
       {current && <div className="form-stack">

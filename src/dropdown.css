@@ -32,7 +32,12 @@
 :root select option:checked { background-color: var(--dropdown-selected); color: var(--dropdown-selected-text); }
 :root select option:hover, :root select option:focus { background-color: var(--dropdown-highlight); color: var(--dropdown-highlight-text); }
 :root select:disabled, :root select option:disabled { color: var(--dropdown-muted); cursor: not-allowed; }
-:root select:focus-visible { outline: 3px solid var(--dropdown-focus); outline-offset: 3px; }
+:root select { border-radius: 10px; }
+:root select:focus-visible { outline: 2px solid var(--dropdown-focus); outline-offset: 2px; }
+:root .select-wrap > select { border-radius: inherit; }
+:root .select-wrap > select:focus-visible { outline: none; }
+:root .select-wrap:focus-within { border-color: var(--dropdown-focus); }
+:root .select-wrap:has(> select:focus-visible) { outline: 2px solid var(--dropdown-focus); outline-offset: 2px; }
 @media (forced-colors: active) {
   :root select, :root select option { color: CanvasText; background: Canvas; forced-color-adjust: auto; }
   :root select option:checked { color: HighlightText; background: Highlight; }

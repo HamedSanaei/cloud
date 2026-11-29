@@ -46,6 +46,7 @@ export async function issueChallenge(
     code?: string
     resendToken?: string
     attempts?: number
+    maxAttempts?: number
     expiresAt?: Date
   },
 ) {
@@ -98,7 +99,7 @@ export async function issueChallenge(
       identifier: input.identifier,
       userId: input.userId ?? null,
       payload: input.payload,
-      maxAttempts: config.AUTH_OTP_MAX_ATTEMPTS,
+      maxAttempts: Math.min(input.maxAttempts ?? config.AUTH_OTP_MAX_ATTEMPTS, config.AUTH_OTP_MAX_ATTEMPTS),
       attempts: previous?.attempts ?? input.attempts ?? 0,
       resendCount: previous ? previous.resendCount + 1 : input.resendCount ?? 0,
       expiresAt,

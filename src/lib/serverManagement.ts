@@ -16,6 +16,7 @@ export interface ServerOperation {
 }
 export interface PrimaryIpv4Quote { currentIp: string | null; feeRial: number; version: string; balanceRial: number; reason: string | null; needsTopUp: boolean }
 export interface ServerDetail extends Server {
+  purchaseInvoiceId?: string | null
   lifecycle: ServerLifecycle; providerAvailable: boolean; providerIdentity: string; providerState: string | null
   factsSource?: 'live' | 'snapshot' | null
   factsObservedAt?: string | null

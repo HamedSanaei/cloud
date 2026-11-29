@@ -102,11 +102,13 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       issue !== 'access_denied' && issue !== 'not_found'
     const meta = view?.metadata ?? (saved ? server.providerMetadata as ProviderServerView['metadata'] : null) ?? {}
     const order = await db.query.orders.findFirst({ where: t => eq(t.id, server.orderId) })
-    const [subscription, quote, history, blockingOperation] = await Promise.all([
+    const [subscription, quote, history, blockingOperation, purchaseInvoice] = await Promise.all([
       server.subscriptionId ? db.query.subscriptions.findFirst({ where: t => and(eq(t.id, server.subscriptionId!), eq(t.userId, user.id)) }) : undefined,
       order?.quoteId ? db.query.quotes.findFirst({ where: t => and(eq(t.id, order.quoteId!), eq(t.userId, user.id)) }) : undefined,
       db.query.providerOperations.findMany({ where: t => and(eq(t.referenceId, server.id), inArray(t.kind, ['server_action', 'server_management'])), orderBy: t => desc(t.createdAt), limit: 30 }),
       blocking,
+      db.query.invoices.findFirst({ where: t => and(eq(t.orderId, server.orderId), eq(t.userId, user.id), isNull(t.subscriptionId)),
+        columns: { id: true }, orderBy: (t, { asc }) => [asc(t.createdAt), asc(t.id)] }),
     ])
     const resizeQuoteId = (history.find(op => op.action === 'resize' && op.status === 'succeeded')?.requestMetadata as { input?: { quoteId?: string } } | undefined)?.input?.quoteId
     const currentQuote = resizeQuoteId ? await db.query.quotes.findFirst({ where: t => and(eq(t.id, resizeQuoteId), eq(t.userId, user.id)) }) : quote
@@ -132,6 +134,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
         eq(providerOperations.kind, 'provision'), eq(providerOperations.status, 'succeeded'))).limit(1) : []
     const fleet = await loadFundingFleet(db, user.id)
     return { data: { ...serverToDto(server, serverPowerPolicy(server, fleet)), lifecycle: server.terminationState ?? (server.activatedAt ? 'ready' : 'provisioning'),
+      purchaseInvoiceId: purchaseInvoice?.id ?? null,
       providerAvailable: !!view, providerIdentity: server.providerServerId, providerState: view?.state ?? (server.terminatedAt ? 'terminated' : null),
       factsSource: live ? 'live' : saved ? 'snapshot' : null,
       factsObservedAt: (live?.observedAt ?? (saved ? server.lastSyncedAt : null))?.toISOString() ?? null,
