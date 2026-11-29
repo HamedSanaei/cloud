@@ -421,6 +421,23 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     const history = await app.inject({ url: `/api/servers/${p.server.id}/management`, headers: p.headers })
     expect(history.body).not.toMatch(/Fixture-sensitive|fixture-project-secret|fixture-private-user-data|encrypted/)
   })
+  it('rechecks an unresolved password reset until a definitive rejection without sending another reset', async () => {
+    const p = await buy(); await activate(p)
+    const id = await action(p, 'reset_password')
+    await handleServerAction(ctx, { operationId: id, serverId: p.server.id, action: 'reset_password' })
+    const op = (await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, id) }))!
+    const { actionId } = op.responseMetadata as { actionId: number }
+    await ctx.db.update(providerOperations).set({ status: 'unknown' }).where(eq(providerOperations.id, id))
+    const recheck = () => app.inject({ method: 'POST', headers: p.headers, remoteAddress: p.remoteAddress,
+      url: `/api/servers/${p.server.id}/management/operations/${id}/recheck` })
+    expect((await recheck()).json().data).toMatchObject({ checkFailed: false,
+      operation: { id, status: 'outcome_unknown', lastCheckedAt: expect.any(String) } })
+    actions.get(actionId)!.status = 'error'
+    expect((await recheck()).json().data).toMatchObject({ checkFailed: false,
+      operation: { id, status: 'failed', lastCheckedAt: expect.any(String) } })
+    expect(calls.filter(call => call.method === 'POST' && call.path === `/servers/${p.providerId}/actions/reset_password`)).toHaveLength(1)
+    expect((await app.inject({ method: 'POST', headers: p.headers, url: `/api/servers/${p.server.id}/credentials/claim`, payload: { operationId: id } })).statusCode).toBe(409)
+  })
   it('validates resize previews, rejects client pricing and changes only future billing after provider confirmation', async () => {
     const p = await buy(); await activate(p)
     const offer = await findOfferByProductAndLocation(ctx.db, 'hetzner', 'cx-fixture-large:EUR', 'hel1')

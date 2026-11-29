@@ -374,7 +374,6 @@ export function CreateServerPage() {
               {offer && <DualPrices prices={offer.prices} selected={billingPeriod} />}
               {!shared && offer?.provider === 'hetzner' && <HetznerTraffic className="info-box" includedBytes={offer.includedTrafficBytes} overage={offer.trafficOverage} />}
               {!shared && offer?.provider === 'hetzner' && <p className="info-box">پس از آماده‌شدن سرور، نشانی اتصال و روش ورود اولیه را در «جزئیات سرور ← سیستم‌عامل و دسترسی» ببینید. اگر هتزنر رمز اولیه صادر کند، آن را در همین نشست سفارش به‌صورت یک‌بارمصرف دریافت کنید.</p>}
-              {!shared && offer?.provider === 'hetzner' && <p className="info-box">پس از تحویل، در صورت پشتیبانی این سرور، «جزئیات سرور ← شبکه ← تعویض IPv4 اصلی» هزینه را پیش از تأیید نشان می‌دهد. تعویض ممکن است اتصال را موقتاً قطع کند. برای بررسی اختلال از <LinkButton to="/tickets" variant="secondary" size="sm">پشتیبانی</LinkButton> کمک بگیرید.</p>}
               {shared ? <p className="info-box">نام اولیه سرور توسط سرویس مرجع تعیین می‌شود. مبلغ تومانی برآورد نرخ جاری است؛ تسویه با تعرفه و نرخ معتبر هنگام ثبت سفارش انجام می‌شود.</p> : <Input label="نام سرور" value={name} disabled={submitting} maxLength={63} dir="ltr" placeholder="my-server" onChange={(event) => { setName(event.target.value); setSubmitError(null) }}
                 hint="۳ تا ۶۳ نویسه انگلیسی، عدد یا خط تیره؛ ابتدا و انتها حرف یا عدد باشد." error={name && !nameValid ? 'نام سرور معتبر نیست.' : undefined} />
               }
@@ -392,6 +391,10 @@ export function CreateServerPage() {
               {!locationValid || !periodValid || !offerValid || !selectedOs || !walletValid ? <div className="storefront-state" role="alert"><p>انتخاب‌های سفارش معتبر نیست؛ کاتالوگ را دوباره دریافت و مراحل را تکمیل کنید.</p><Button variant="secondary" onClick={reloadCatalog}>انتخاب دوباره</Button></div> : null}
               {submitError && !shortfall ? <div className="storefront-state" role="alert"><p>{submitError.message}</p><LinkButton to="/servers" variant="secondary">بررسی سرورهای من</LinkButton><Button variant="secondary" onClick={() => setStep(0)}>بررسی انتخاب‌های سفارش</Button></div> : null}
             </div> : null}
+            {step >= 4 && !shared && offer?.provider === 'hetzner' && <div className="info-box">
+              <p>در «جزئیات سرور ← شبکه ← تعویض IPv4 اصلی» هزینه را پیش از تأیید می‌بینید. آدرس فعلی باید قابل آزادسازی و بدون حفاظت حذف یا DNS معکوس سفارشی باشد. نتیجهٔ عملیات قبلی باید مشخص و موجودی کیف پول کافی باشد.</p>
+              <p>تعویض ممکن است اتصال را موقتاً قطع کند. برای بررسی اختلال از <LinkButton to="/tickets" variant="secondary" size="sm">پشتیبانی</LinkButton> کمک بگیرید.</p>
+            </div>}
             {step >= 4 && shortfall ? <div className="checkout-funding" role="alert">
               <strong>موجودی کیف پول شما کافی نیست.</strong>
               <p>{monthly ? 'برای ساخت سرور، پیش‌پرداخت دورهٔ ماهانه لازم است.' : shared ? 'اعتبار کیف پول را برای ثبت سفارش افزایش دهید.' : `برای ساخت سرور، اعتبار ${coverageLabel} آینده لازم است.`}</p>

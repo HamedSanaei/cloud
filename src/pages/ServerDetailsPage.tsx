@@ -157,7 +157,7 @@ export function ServerDetailsPage() {
     <nav className="server-detail-tabs" aria-label="مدیریت سرور">{tabs.map(([value, label]) => <button key={value} aria-current={(value === tab || value === 'console' && ['storage', 'network'].includes(tab)) ? 'page' : undefined} onClick={() => setSearch({ tab: value })}>{label}</button>)}</nav>
     {!server.providerAvailable && server.lifecycle !== 'terminated' && <p className="server-notice" role="status">اطلاعات زندهٔ ارائه‌دهنده فعلاً قابل دریافت نیست. نتیجهٔ عملیات یا مقدار مصرف حدس زده نمی‌شود.</p>}
     {detail.error && <QueryError message={detail.error} onRetry={refresh} />}
-    {(tab === 'operations' || tab === 'resize' || !blockingOperation) && feedback && <p className="server-notice" role="status">{feedback}</p>}
+    {(tab === 'operations' || tab === 'resize' || tab === 'access' || !blockingOperation) && feedback && <p className="server-notice" role="status">{feedback}</p>}
     {tab === 'overview' && <ServerOverview server={server} />}
     {tab === 'monitoring' && <ServerMonitoring server={server} />}
     {tab === 'operations' && <><Card><h2>عملیات برق سرور</h2><p className="server-notice">خاموشی نرم با خاموشی اجباری متفاوت است. خاموش‌کردن VM هزینهٔ Hetzner را متوقف نمی‌کند.</p>
@@ -168,8 +168,8 @@ export function ServerDetailsPage() {
       <Card><h2>تاریخچه عملیات</h2>{server.operations.length ? server.operations.map(operation => <ServerOperationStatus key={operation.id} operation={operation} />) : <p>هنوز عملیاتی ثبت نشده است.</p>}</Card></>}
     {tab === 'resize' && <ServerResize key={server.id} server={server} disabled={disabled || checkingState || !!detail.error}
       recovery={operationRecovery} recheck={recheck} checking={checkingState} openOperations={() => setSearch({ tab: 'operations' })} ask={ask} />}
-    {tab === 'access' && <ServerAccess key={server.id} server={server} busy={busy} loading={detail.loading} stale={!!detail.error}
-      ask={ask} reveal={setSecretOperation} recheck={recheck} openTab={tab => setSearch({ tab })} />}
+    {tab === 'access' && <ServerAccess key={server.id} server={server} busy={busy} loading={detail.loading || checking} stale={!!detail.error}
+      ask={ask} reveal={setSecretOperation} recheck={recheck} checkOperation={operation => { void checkOperation(operation) }} openTab={tab => setSearch({ tab })} />}
     {consoleServer === server.id && <div className="server-detail-columns" hidden={tab !== 'console'}><ServerConsole key={server.id} serverId={server.id}
       block={consoleBlock ?? (detail.error ? 'refresh_failed' : checkingState ? 'checking' : null)} recheck={recheck}
       openOperations={() => setSearch({ tab: 'operations' })} />
