@@ -227,6 +227,21 @@ write_compose() {
   fi
   cat >"$tmp" <<YAML
 name: ${PROJECT}
+x-notification-environment: &notification-environment
+  FRONTEND_URL: \${FRONTEND_URL:?FRONTEND_URL must be configured}
+  AUTH_DELIVERY_MODE: \${AUTH_DELIVERY_MODE:-live}
+  SMTP_HOST: \${SMTP_HOST:-}
+  SMTP_PORT: \${SMTP_PORT:-587}
+  SMTP_SECURE: \${SMTP_SECURE:-false}
+  SMTP_USER: \${SMTP_USER:-}
+  SMTP_PASSWORD: \${SMTP_PASSWORD:-}
+  SMTP_FROM: \${SMTP_FROM:-}
+  PARSGREEN_SIGNATURE: \${PARSGREEN_SIGNATURE:-}
+  PARSGREEN_PRIMARY_FROM: \${PARSGREEN_PRIMARY_FROM:-9998883511}
+  PARSGREEN_FROM: \${PARSGREEN_FROM:-}
+  PARSGREEN_ENDPOINT: \${PARSGREEN_ENDPOINT:-https://login.parsgreen.com/Api/SendSMS.asmx}
+  PARSGREEN_TIMEOUT_MS: \${PARSGREEN_TIMEOUT_MS:-10000}
+
 services:
   cloud:
     image: "${img}"
@@ -273,6 +288,7 @@ services:
       - ${PROJECT}_net
 ${platform_net_api}
     environment:
+      <<: *notification-environment
       NODE_ENV: production
       WALLET_CONSOLIDATION_APPROVED: \${WALLET_CONSOLIDATION_APPROVED:-false}
       APP_ENV: production
@@ -285,20 +301,7 @@ ${platform_net_api}
       CORS_ORIGIN: \${CORS_ORIGIN:-}
       PLATFORM_API_URL: \${PLATFORM_API_URL:-}
       DATA_AUTHORITY: \${DATA_AUTHORITY:-auto}
-      FRONTEND_URL: \${FRONTEND_URL:?FRONTEND_URL must be configured}
-      AUTH_DELIVERY_MODE: \${AUTH_DELIVERY_MODE:-live}
-      SMTP_HOST: \${SMTP_HOST:-}
-      SMTP_PORT: \${SMTP_PORT:-587}
-      SMTP_SECURE: \${SMTP_SECURE:-false}
-      SMTP_USER: \${SMTP_USER:-}
-      SMTP_PASSWORD: \${SMTP_PASSWORD:-}
-      SMTP_FROM: \${SMTP_FROM:-}
-      PARSGREEN_SIGNATURE: \${PARSGREEN_SIGNATURE:-}
-      PARSGREEN_PRIMARY_FROM: \${PARSGREEN_PRIMARY_FROM:-9998883511}
-      PARSGREEN_FROM: \${PARSGREEN_FROM:-}
       PARSGREEN_APPROVED_PHONE_LOGIN_PATTERN: \${PARSGREEN_APPROVED_PHONE_LOGIN_PATTERN:-}
-      PARSGREEN_ENDPOINT: \${PARSGREEN_ENDPOINT:-https://login.parsgreen.com/Api/SendSMS.asmx}
-      PARSGREEN_TIMEOUT_MS: \${PARSGREEN_TIMEOUT_MS:-10000}
       TABAPAY_ENABLED: \${TABAPAY_ENABLED:-false}
       TABAPAY_MERCHANT: \${TABAPAY_MERCHANT:-}
       TABAPAY_SANDBOX: \${TABAPAY_SANDBOX:-false}
@@ -350,6 +353,7 @@ ${provider_mount_api}
       - ${PROJECT}_net
 ${platform_net_worker}
     environment:
+      <<: *notification-environment
       NODE_ENV: production
       APP_ENV: production
       DATABASE_URL: \${DATABASE_URL:?DATABASE_URL must be set in ${COMPOSE_DIR}/.env}
