@@ -17,7 +17,7 @@ import { useApiQuery } from '../hooks/useApiQuery'
 import { useCustomerHistory } from '../hooks/useCustomerHistory'
 import { isApiConfigured } from '../lib/apiClient'
 import { createTicket, getTicket, getTicketSummary, listTickets, listTicketServers, markTicketRepliesRead, replyToTicket } from '../lib/endpoints'
-import { ticketDepartmentLabel, ticketDepartmentLabels, ticketStatusLabel, ticketStatusLabels } from '../lib/tickets'
+import { customerTicketsChanged, isTicketWaiting, ticketDepartmentLabel, ticketDepartmentLabels, ticketStatusLabel, ticketStatusLabels } from '../lib/tickets'
 import { formatCount, formatFaDateTime } from '../lib/format'
 import type { Ticket } from '../lib/types'
 import { normalizeSearchText } from '../../backend/src/contracts/search-text'
@@ -51,6 +51,7 @@ export function TicketsPage() {
     if (ids.length) void markTicketRepliesRead(selected.id, ids).then(() => {
       refreshTickets()
       refreshSummary()
+      window.dispatchEvent(new Event(customerTicketsChanged))
     }).catch(() => { /* Leave the replies unread if the receipt fails. */ })
   }, [selected, refreshTickets, refreshSummary])
 
@@ -140,11 +141,11 @@ export function TicketsPage() {
         ) : (
           <Table headers={['عنوان', 'بخش', 'سرور مربوطه', 'وضعیت', 'جزئیات']}>
             {filtered.map((ticket) => (
-              <tr key={ticket.id}>
+              <tr key={ticket.id} className={isTicketWaiting(ticket.status) ? 'ticket-waiting-row' : undefined}>
                 <td>{ticket.title}{ticket.unread && <> <Badge tone="info">پاسخ خوانده‌نشده</Badge></>}</td>
                 <td>{ticketDepartmentLabel(ticket.department)}</td>
                 <td>{ticket.relatedServer?.name ?? 'سفارشی ندارم'}</td>
-                <td><Badge>{ticketStatusLabel(ticket.status)}</Badge></td>
+                <td>{isTicketWaiting(ticket.status) ? <span className="ticket-waiting-label">منتظر پاسخ پشتیبانی</span> : <Badge>{ticketStatusLabel(ticket.status)}</Badge>}</td>
                 <td><Button variant="secondary" size="sm" onClick={() => setSearch({ ticket: ticket.id })}>مشاهده تیکت</Button></td>
               </tr>
             ))}

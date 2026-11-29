@@ -2,6 +2,7 @@ import { getStorefront } from '../catalog/storefront.js'
 import { and, desc, eq, gt, inArray, isNull, isNotNull, sql } from 'drizzle-orm'
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
+import { activityReference } from '../users/activity.js'
 import type { AppContext } from '../../app.js'
 import type { DbClient } from '../../db/index.js'
 import { setTimeout } from 'node:timers/promises'
@@ -123,7 +124,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       rebuild: commonBlock ?? (protection?.rebuild === true ? 'rebuild_protected' : null),
       resetPassword: commonBlock,
     }
-    const credentials = await db.query.serverSecrets.findMany({ where: t => and(eq(t.serverId, id), eq(t.userId, user.id), eq(t.sessionId, user.sessionId), gt(t.expiresAt, new Date())), columns: { operationId: true, claimedAt: true, acknowledgedAt: true } })
+    const credentials = await db.query.serverSecrets.findMany({ where: t => and(eq(t.serverId, id), eq(t.userId, user.id), eq(t.sessionId, user.sessionId), gt(t.expiresAt, new Date())), columns: { operationId: true, claimedAt: true, acknowledgedAt: true, expiresAt: true } })
     const eligibleForInitialPassword = server.activatedAt && !server.terminatedAt && server.status === 'active' &&
       !operations.some(op => op.action === 'reset_password' || op.action === 'rebuild')
     const [initialPassword] = eligibleForInitialPassword ? await db.select({ id: providerOperations.id }).from(serverSecrets)
@@ -212,6 +213,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     const operation = await requestPrimaryIpv4(db, user, id, input, key)
     // The periodic server sync also recovers committed operations if Redis is unavailable here.
     if (!operation.completedAt) await queues.addServerSync(id).catch(() => undefined)
+    activityReference(request, operation.id)
     return reply.code(202).send({ data: { ...managementDto(operation), primaryIpv4: primaryIpv4Result(operation) } })
   })
   app.get('/servers/:id/images', async request => {
@@ -282,6 +284,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
       ? await authorizeOperation(db, user, request.headers, { action: input.action, key, payload: { serverId: id, hostname: input.hostname } }) : undefined
     const operation = await requestManagement(db, user, id, input.action, payload, key, authorize)
     await queues.addServerAction({ operationId: operation.id, serverId: server.id, action: input.action })
+    activityReference(request, operation.id)
     return reply.status(202).send({ data: managementDto(operation) })
   })
   app.get('/servers/:id/metrics', { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async request => {

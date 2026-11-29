@@ -12,7 +12,9 @@ import { enqueueTicketReplyEmail } from './email.js'
 
 // Keep the outer ID qualified when Drizzle renders this as a selected expression.
 const hasUnreadReply = sql<boolean>`exists (select 1 from ${ticketReplies} where
-  ${ticketReplies.ticketId} = ${tickets}.${sql.identifier(tickets.id.name)} and ${ticketReplies.customerReadAt} is null)`
+  ${ticketReplies.ticketId} = ${tickets}.${sql.identifier(tickets.id.name)}
+  and ${ticketReplies.actorId} <> ${tickets}.${sql.identifier(tickets.userId.name)}
+  and ${ticketReplies.customerReadAt} is null)`
 
 export async function listCustomerTickets(db: DbClient, userId: string, filters: {
   search: string; status: string; department: string; limit: number; offset: number

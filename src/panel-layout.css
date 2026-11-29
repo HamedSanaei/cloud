@@ -123,3 +123,8 @@
   .server-storefront .storefront-footer { display: flex; flex-wrap: wrap; gap: 12px; }
   .server-storefront .storefront-footer .button { flex: 1; min-width: 120px; }
 }
+.sidebar-ticket-count { margin-inline-start: auto; padding: 1px 7px; border-radius: 999px; background: #1d4ed8; color: #fff; text-align: center; }
+.ticket-waiting-label { display: inline-block; padding: 3px 9px; border-radius: 7px; background: #fff0cc; color: #713f12; font-weight: 650; }
+.ticket-waiting-row { background: #fffbef; }
+:root[data-theme='dark'] .ticket-waiting-label { background: #563913; color: #ffdfa1; }
+:root[data-theme='dark'] .ticket-waiting-row { background: #322818; }

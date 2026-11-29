@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, ClipboardList, HardDrive, Search, Users } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { formatCount, formatFaDateTime, formatFaNumber, formatToman } from '../lib/format'
 import { useAuth } from '../auth/AuthContext'
@@ -12,6 +12,8 @@ import { HetznerInventoryPanel } from './HetznerInventoryPanel'
 import { LegacyPowerReview } from './LegacyPowerReview'
 import { WalletLedgerAmountCells, WalletLedgerDescription } from '../components/ui/WalletLedgerCells'
 import { emptyAmount, movementAmounts, movementHeaders, transactionStatus } from '../lib/walletHistory'
+import { isSuperAdmin } from '../../backend/src/contracts/account-role'
+import { CustomerActivityPanel } from './CustomerActivity'
 
 const dateLabel = (value?: string | null) => {
   if (!value) return '—'
@@ -130,7 +132,7 @@ export function AdminOverview() {
         </div>
         {finance && <>
           <Panel title="مبالغ ثبت‌شده در دفتر کیف پول" subtitle="همهٔ زمان‌ها، به تومان. خرید اولیه از سفارش‌های پرداخت‌شده، در صف، در حال ساخت یا تحویل‌شده محاسبه می‌شود.">
-            <dl className="admin-fields">
+            <dl className="admin-finance-grid">
               <Field label="خرید اولیهٔ پذیرفته‌شده، ناخالص" value={formatToman(finance.initialRial / 10)} />
               <Field label="تمدیدهای پرداخت‌شده، ناخالص" value={formatToman(finance.renewalRial / 10)} />
               <Field label="هزینهٔ ترافیک مازاد" value={formatToman((finance.trafficRial ?? 0) / 10)} />
@@ -229,6 +231,46 @@ export function AdminUsers() {
   </div>
 }
 
+const paymentStates: Record<string, { label: string; tone: string }> = {
+  succeeded: { label: 'تأییدشده', tone: 'success' },
+  failed: { label: 'ناموفق', tone: 'danger' },
+  pending: { label: 'در انتظار پرداخت', tone: 'warning' },
+  creating: { label: 'در حال ایجاد', tone: 'neutral' },
+  unknown: { label: 'نیازمند بررسی', tone: 'warning' },
+}
+
+export function AdminTabaPay() {
+  const [params, setParams] = useSearchParams()
+  const paymentId = params.get('paymentId')
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const result = useApiQuery(() => adminApi.tabapay(page, paymentId), [page, paymentId])
+  return <div className="admin-page">
+    <Heading title="تراکنش‌های تاباپی" subtitle="تاریخ و مبلغ ثبت‌شدهٔ هر درخواست به همراه آخرین وضعیت پرداخت"
+      actions={paymentId ? <Link className="admin-secondary-link" to="/admin/settings/tabapay">همه تراکنش‌ها</Link> : undefined} />
+    <Panel>
+      <State loading={result.loading} error={result.error} empty={!result.data?.items.length} retry={result.refetch}>
+        {result.data && <>
+          <div className="admin-table-scroll admin-payment-table"><table className="admin-table">
+            <thead><tr><th scope="col">زمان ثبت به وقت تهران</th><th scope="col">حساب پرداخت‌کننده</th><th scope="col">مبلغ</th><th scope="col">وضعیت</th><th scope="col">شناسه پیگیری تاباپی</th></tr></thead>
+            <tbody>{result.data.items.map(payment => {
+              const status = paymentStates[payment.status] ?? paymentStates.unknown
+              return <tr key={payment.id}>
+                <td><time dateTime={payment.createdAt}>{formatFaDateTime(payment.createdAt, 'Asia/Tehran', false, true)}</time>
+                  {payment.status === 'succeeded' && <small>تأیید <time dateTime={payment.updatedAt}>{formatFaDateTime(payment.updatedAt, 'Asia/Tehran', false, true)}</time></small>}</td>
+                <td><Link to={`/admin/users/${payment.userId}`}><bdi>{userName(payment)}</bdi></Link></td>
+                <td>{formatToman(payment.amountRial / 10)}</td>
+                <td><span className={`admin-status admin-status--${status.tone}`}>{status.label}</span>{payment.sandbox && <small>آزمایشی</small>}</td>
+                <td><bdi dir="ltr">{payment.providerReference || '—'}</bdi></td>
+              </tr>
+            })}</tbody>
+          </table></div>
+          <Pager data={result.data} onPage={next => setParams({ page: String(next), ...(paymentId ? { paymentId } : {}) })} />
+        </>}
+      </State>
+    </Panel>
+  </div>
+}
+
 export function AdminServers() {
   const f = useFilters()
   const request: ListFilters = { page: f.page, search: f.debounced, status: f.status }
@@ -259,18 +301,20 @@ export function AdminServers() {
 }
 
 function Field({ label, value, ltr }: { label: string; value: React.ReactNode; ltr?: boolean }) {
-  return <div className="admin-field"><dt>{label}</dt><dd dir={ltr ? 'ltr' : undefined}>{value ?? '—'}</dd></div>
+  const displayed = value == null || value === '' ? '—' : value
+  return <div className="admin-field"><dt>{label}</dt><dd>{ltr ? <bdi dir="ltr">{displayed}</bdi> : displayed}</dd></div>
 }
 function Customer({ user }: { user: AdminUser | null }) {
   if (!user) return <p>اطلاعات کاربر یافت نشد.</p>
-  return <><Field label="نام کاربر" value={userName(user)} /><Field label="ایمیل" value={user.email} ltr />
+  return <><dl className="admin-field-rows"><Field label="نام کاربر" value={userName(user)} /><Field label="ایمیل" value={user.email} ltr /></dl>
     <Link className="admin-secondary-link" to={`/admin/users/${user.id}`}>مشاهده پروفایل کاربر <ArrowLeft size={16} /></Link></>
 }
 
 export function AdminUserPage() {
   const { id = '' } = useParams()
+  const { user } = useAuth()
   const result = useApiQuery(() => adminApi.user(id), [id])
-  const info = result.data
+  const info = result.data?.user.id === id ? result.data : null
   const [action, setAction] = useState<'block' | 'delete_data' | null>(null)
   const [reason, setReason] = useState('')
   const [confirmId, setConfirmId] = useState('')
@@ -302,6 +346,7 @@ export function AdminUserPage() {
           <Panel title="کیف پول">
             <div className="admin-wallet-total"><span>موجودی</span><strong>{formatToman(info.balanceToman)}</strong></div>
           </Panel>
+          {info.user.role === 'user' && <CustomerActivityPanel key={id} userId={id} canReadFinance={isSuperAdmin(user)} />}
           <Panel title="تراکنش‌های اخیر">
             {info.transactions.length ? adminTableWrap(<table className="admin-table admin-ledger"><thead><tr><th scope="col">شرح</th><th scope="col">کیف پول</th>
               {movementHeaders.map(header => <th scope="col" key={header}>{header}</th>)}<th scope="col">تاریخ</th><th scope="col">وضعیت</th></tr></thead>
@@ -321,9 +366,9 @@ export function AdminUserPage() {
           <Panel>
             <div className="admin-profile-avatar"><Users size={29} /></div><h2 className="admin-profile-name">{userName(info.user)}</h2>
             <div className="admin-profile-status"><Status status={info.user.status} kind="user" />{info.user.dataDeleted && ' · داده‌های حساب حذف شده‌اند'}</div>
-            <dl className="admin-fields">
-              <Field label="ایمیل" value={info.user.email} ltr />
-              <Field label="شماره همراه" value={info.user.mobile || 'ثبت نشده'} ltr />
+            <dl className="admin-field-rows">
+              <Field label="ایمیل" value={info.user.email || 'ثبت نشده'} ltr={Boolean(info.user.email)} />
+              <Field label="شماره همراه" value={info.user.mobile || 'ثبت نشده'} ltr={Boolean(info.user.mobile)} />
               <Field label="زمان عضویت" value={dateLabel(info.user.createdAt)} />
               <Field label="تأیید ایمیل" value={info.user.emailVerifiedAt ? 'تأیید شده' : 'تأیید نشده'} />
               <Field label="تأیید موبایل" value={info.user.mobileVerifiedAt ? 'تأیید شده' : 'تأیید نشده'} />
@@ -444,7 +489,7 @@ export function AdminServerPage() {
       {info ? <div className="admin-detail-grid">
         <div className="admin-detail-content">
           <Panel title={info.server.name} action={<Status kind="server" status={info.server.status} />}>
-            <dl className="admin-info-grid">
+            <dl className="admin-field-rows">
               <Field label="IPv4" value={info.server.ipv4 || '—'} ltr /><Field label="IPv6" value={info.server.ipv6 || '—'} ltr />
               <Field label="ارائه‌دهنده" value={info.server.provider} ltr /><Field label="موقعیت" value={info.server.providerLocation} ltr />
               <Field label="پردازنده" value={`${info.server.vcpu} vCPU`} ltr />

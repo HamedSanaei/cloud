@@ -38,6 +38,7 @@ import { installWriterGate } from './modules/system/writer-gate.js'
 import { installEventSink, recordEvent } from './modules/system/events.js'
 import { registerSystemRoutes } from './modules/system/routes.js'
 import { initializeBackupJobs } from './modules/system/backups.js'
+import { installCustomerActivity } from './modules/users/activity.js'
 
 export interface AppContext {
   db: DbClient
@@ -157,6 +158,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
   // ---- routes ---------------------------------------------------------------
   installPlatformIntegration(app, ctx)
+  installCustomerActivity(app, ctx.db)
   const v1 = {
     prefix: '/api/v1',
     ctx,

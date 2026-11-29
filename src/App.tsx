@@ -22,7 +22,7 @@ import { SystemOutboundProxies } from './admin/SystemOutboundProxies'
 import { AdminTickets } from './admin/AdminTickets'
 import { SystemSettingsLayout, SystemGateway, SystemLogs, SystemFinance, SystemBackups, SystemPrimaryIpv4Pricing, SystemIranTariffs, SystemAdminRoles, SystemTicketEmail } from './admin/SystemSettings'
 import { SystemHetznerMargin } from './admin/SystemHetznerMargin'
-import { AdminOverview, AdminOrders, AdminOrderPage, AdminUsers, AdminUserPage, AdminUserServers, AdminServers, AdminServerPage } from './admin/AdminPages'
+import { AdminOverview, AdminOrders, AdminOrderPage, AdminUsers, AdminUserPage, AdminUserServers, AdminServers, AdminServerPage, AdminTabaPay } from './admin/AdminPages'
 
 export function App({ initialTariffs }: { initialTariffs?: string } = {}) {
   return (
@@ -54,6 +54,7 @@ export function App({ initialTariffs }: { initialTariffs?: string } = {}) {
           <Route index element={<Navigate to="gateway" replace />} />
           <Route path="gateway" element={<SystemGateway />} /><Route path="logs" element={<SystemLogs />} />
           <Route path="backups" element={<SystemBackups />} /><Route path="finance" element={<SystemFinance />} />
+          <Route path="tabapay" element={<AdminTabaPay />} />
         </Route>
         <Route path="servers/:id" element={<AdminServerPage />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />

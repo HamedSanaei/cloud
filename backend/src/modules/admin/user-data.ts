@@ -2,7 +2,7 @@ import { isSuperAdmin } from '../../contracts/account-role.js'
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import type { DbClient, DbOrTx } from '../../db/index.js'
-import { authChallenges, notifications, oauthAccounts, orders, platformLinks, serverSecrets, servers, sessions, smsOutbox, subscriptions, users, walletPayments, wallets } from '../../db/schema.js'
+import { authChallenges, customerActivity, notifications, oauthAccounts, orders, platformLinks, serverSecrets, servers, sessions, smsOutbox, subscriptions, users, walletPayments, wallets } from '../../db/schema.js'
 import { ConflictError, ForbiddenError, NotFoundError } from '../../lib/errors.js'
 import { writeAudit } from '../audit/service.js'
 import { hashPassword, type SessionUser } from '../auth/service.js'
@@ -50,6 +50,7 @@ export async function manageUserData(db: DbClient, actor: SessionUser, id: strin
       await tx.delete(oauthAccounts).where(eq(oauthAccounts.userId, id))
       await tx.delete(platformLinks).where(eq(platformLinks.userId, id))
       await tx.delete(notifications).where(eq(notifications.userId, id))
+      await tx.delete(customerActivity).where(eq(customerActivity.userId, id))
       await tx.delete(serverSecrets).where(eq(serverSecrets.userId, id))
       await tx.delete(authChallenges).where(eq(authChallenges.userId, id))
       await tx.update(smsOutbox).set({ recipientHash: 'erased', maskedRecipient: '—', values: {} }).where(eq(smsOutbox.userId, id))

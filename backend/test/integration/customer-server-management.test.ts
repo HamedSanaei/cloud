@@ -490,6 +490,33 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     const history = await app.inject({ url: `/api/servers/${p.server.id}/management`, headers: p.headers })
     expect(history.body).not.toMatch(/Fixture-sensitive|fixture-project-secret|fixture-private-user-data|encrypted/)
   })
+  it('separates enabling and cancelling Rescue from reboot and exposes a session-bound password deadline', async () => {
+    const p = await buy(); await activate(p)
+    const finish = async (command: 'enable_rescue' | 'disable_rescue') => {
+      const id = await action(p, command)
+      await handleServerAction(ctx, { operationId: id, serverId: p.server.id, action: command })
+      const operation = (await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, id) }))!
+      actions.get((operation.responseMetadata as { actionId: number }).actionId)!.status = 'success'
+      machines.get(p.providerId)!.rescue_enabled = command === 'enable_rescue'
+      await handleServerSync(ctx, { serverId: p.server.id })
+      return id
+    }
+    const inspect = async () => (await app.inject({ url: `/api/servers/${p.server.id}/management?refresh=1`, headers: p.headers })).json().data
+    const before = calls.length
+    const id = await finish('enable_rescue')
+    const armed = await inspect()
+    expect(armed.facts.rescueEnabled).toBe(true)
+    expect(armed.operations).toContainEqual(expect.objectContaining({ id, status: 'confirmed' }))
+    expect(armed.credentials).toContainEqual(expect.objectContaining({ operationId: id, claimedAt: null, expiresAt: expect.any(String) }))
+    const claim = () => app.inject({ method: 'POST', url: `/api/servers/${p.server.id}/credentials/claim`, headers: p.headers, payload: { operationId: id } })
+    expect((await claim()).statusCode).toBe(200)
+    expect((await claim()).statusCode).toBe(409)
+    await finish('disable_rescue')
+    expect((await inspect()).facts.rescueEnabled).toBe(false)
+    expect(calls.slice(before).filter(call => call.method === 'POST').map(call => call.path)).toEqual([
+      `/servers/${p.providerId}/actions/enable_rescue`, `/servers/${p.providerId}/actions/disable_rescue`,
+    ])
+  })
   it('rechecks an unresolved password reset until a definitive rejection without sending another reset', async () => {
     const p = await buy(); await activate(p)
     const id = await action(p, 'reset_password')

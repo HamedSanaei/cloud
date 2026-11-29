@@ -58,6 +58,7 @@ export function SystemSettingsLayout() {
     {capabilities.data?.allowed && <nav className="system-tabs" aria-label="بخش‌های تنظیمات فروشگاه">{[
       { to: 'sms', label: 'پیامک‌های پارس‌گرین', icon: Settings2 }, { to: 'gateway', label: 'درگاه‌ها', icon: CreditCard }, { to: 'logs', label: 'لاگ‌ها', icon: FileClock },
       { to: 'backups', label: 'پشتیبان‌گیری و بازیابی', icon: Database }, { to: 'finance', label: 'عملیات مالی کاربران', icon: WalletCards },
+      { to: 'tabapay', label: 'تراکنش‌های تاباپی', icon: CreditCard },
       { to: 'iran-tariffs', label: 'تعرفهٔ سرور ایران', icon: Settings2 },
       { to: 'primary-ipv4', label: 'تعرفهٔ تعویض IPv4', icon: Settings2 },
       { to: 'hetzner-margin', label: 'تنظیم سود سرورهای هتزنر', icon: Settings2 },

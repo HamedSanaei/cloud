@@ -81,7 +81,7 @@ export async function completeGoogleOAuth(db: DbClient, code: string, state: str
     if (!(await consumeChallenge(db, challenge.id))) throw new BadRequestError('درخواست ورود گوگل قبلاً استفاده شده است')
 
     const address = profile.email.toLowerCase()
-    const user = await db.transaction(async tx => {
+    const { user, created } = await db.transaction(async tx => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'google:' + profile.sub}, 0))`)
       const linked = await tx.query.oauthAccounts.findFirst({
         where: t => and(eq(t.provider, 'google'), eq(t.providerAccountId, profile.sub)),
@@ -91,7 +91,7 @@ export async function completeGoogleOAuth(db: DbClient, code: string, state: str
         // A concurrent email change can revoke the OAuth link while this request waits.
         const stillLinked = await tx.query.oauthAccounts.findFirst({ where: t => eq(t.id, linked.id) })
         if (!stillLinked || !account || account.status === 'disabled') throw new BadRequestError('دسترسی حساب گوگل تغییر کرده است؛ دوباره وارد شوید.')
-        return account
+        return { user: account, created: false }
       }
       if (account?.status === 'disabled') throw new BadRequestError('این حساب غیرفعال است')
       const resolved = account ?? (await tx.insert(users).values({
@@ -100,9 +100,9 @@ export async function completeGoogleOAuth(db: DbClient, code: string, state: str
       }).returning())[0]
       if (!resolved) throw new Error('failed to create oauth user')
       await tx.insert(oauthAccounts).values({ userId: resolved.id, provider: 'google', providerAccountId: profile.sub })
-      return resolved
+      return { user: resolved, created: !account }
     })
-    return { user, redirectTo: typeof challenge.payload?.redirectTo === 'string' ? challenge.payload.redirectTo : '/dashboard' }
+    return { user, created, redirectTo: typeof challenge.payload?.redirectTo === 'string' ? challenge.payload.redirectTo : '/dashboard' }
   } catch (error) {
     if (error instanceof BadRequestError) throw error
     throw new ProviderRetryableError('ورود با گوگل تکمیل نشد؛ دوباره تلاش کنید')

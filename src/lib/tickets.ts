@@ -1,5 +1,8 @@
 import type { TicketDepartment, TicketStatus } from './types'
 
+export const customerTicketsChanged = 'customer-tickets-changed'
+export const isTicketWaiting = (status: string) => status === 'pending' || status === 'review'
+
 export const ticketStatusLabels: Record<TicketStatus, string> = {
   pending: 'در انتظار',
   review: 'در حال بررسی',

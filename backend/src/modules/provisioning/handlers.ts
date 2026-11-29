@@ -1,4 +1,5 @@
 import { enqueueSms, dispatchSms } from '../notifications/sms.js'
+import { dispatchSmsCreditEmails, monitorSmsCredit } from '../notifications/sms-credit.js'
 import { dispatchTicketCreatedEmails } from '../tickets/admin-email.js'
 import { dispatchTicketReplyEmails } from '../tickets/email.js'
 import { dispatchServerActivationEmails, enqueueServerActivationEmail } from '../servers/activation-email.js'
@@ -553,17 +554,22 @@ export async function completeOrderFromRecovery(db: DbClient, op: typeof provide
 // ---------------------------------------------------------------------------
 // Server sync + actions
 // ---------------------------------------------------------------------------
-export async function handleServerSync(ctx: HandlerContext, data: { serverId?: string }) {
+export async function handleServerSync(ctx: HandlerContext, data: { serverId?: string; smsCreditDelivery?: boolean }) {
   const { db, queues } = ctx
+  if (data.smsCreditDelivery) {
+    await dispatchSmsCreditEmails(db)
+    return { status: 'sms-credit-delivery' }
+  }
   if (!data.serverId) {
     const delivery = await Promise.allSettled([
       sweepSmsEvents(db).then(() => dispatchSms(db)),
       dispatchTicketReplyEmails(db),
       dispatchTicketCreatedEmails(db),
       dispatchServerActivationEmails(db),
+      monitorSmsCredit(db).then(() => dispatchSmsCreditEmails(db)),
     ])
     for (const [index, result] of delivery.entries()) {
-      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'admin-ticket-email', 'activation-email'][index] }, 'notification dispatch failed')
+      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'admin-ticket-email', 'activation-email', 'sms-credit-email'][index] }, 'notification dispatch failed')
     }
     await purgeExpiredServerSecrets(db)
     const pending = await db.query.servers.findMany({ where: (t) => inArray(t.status, ['provisioning', 'active', 'suspended']) })

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AdminLayout } from '../src/admin/AdminLayout'
 import { AdminOverview, AdminUserPage } from '../src/admin/AdminPages'
+import { AdminTickets } from '../src/admin/AdminTickets'
 
 const { getAuth, query } = vi.hoisted(() => ({
   getAuth: vi.fn(),
@@ -69,5 +70,35 @@ describe('Penpot admin console access and real API states', () => {
     expect(debit.getAllByRole('cell').slice(2, 4).map(cell => cell.textContent)).toEqual(['—', '۱۵۰,۰۰۰ تومان'])
     expect(credit.getAllByRole('cell').slice(2, 4).map(cell => cell.textContent)).toEqual(['۱۵۰,۰۰۰ تومان', '—'])
     expect(debit.getByRole('link').getAttribute('href')).toBe('/admin/servers/s1')
+  })
+
+  it('keeps older messages in view and offers a keyboard-accessible jump to the latest reply', () => {
+    const timestamp = '2026-11-29T13:00:00.000Z'
+    const thread = {
+      id: 'ticket-1', ownerId: 'customer-1', ownerEmail: 'customer@example.test', title: 'گفتگوی آزمایشی',
+      status: 'review', description: 'پیام آغازین', createdAt: timestamp, replies: [
+        { id: 'message-1', body: 'پاسخ اول', sender: 'agent@example.test', createdAt: timestamp, fromCustomer: false },
+      ],
+    }
+    const queryResult = { data: { items: [] }, loading: false, error: null, refetch: vi.fn() }
+    query.mockImplementation((_fetcher, deps) => deps?.[0] === 'ticket-1' ? { ...queryResult, data: thread } : queryResult)
+    const view = () => <MemoryRouter initialEntries={['/admin/tickets?ticket=ticket-1']}><AdminTickets /></MemoryRouter>
+    const { rerender } = render(view())
+    const list = screen.getByRole('region', { name: 'گفت‌وگوی تیکت' })
+    Object.defineProperties(list, {
+      scrollHeight: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 200 },
+    })
+    list.scrollTop = 150
+    fireEvent.scroll(list)
+    thread.replies.push({ id: 'message-2', body: 'پاسخ جدید', sender: 'customer@example.test', createdAt: timestamp, fromCustomer: true })
+    rerender(view())
+    expect(list.scrollTop).toBe(150)
+    expect(within(list).getByText('پاسخ جدید')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'رفتن به آخرین پیام' }))
+    expect(list.scrollTop).toBe(800)
+    expect(document.activeElement).toBe(list)
+    fireEvent.scroll(list)
+    expect(screen.queryByRole('button', { name: 'رفتن به آخرین پیام' })).toBeNull()
   })
 })

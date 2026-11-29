@@ -12,6 +12,7 @@ import { walletToDto } from '../../lib/dto.js'
 import { authenticCallback, validToken } from './tabapay.js'
 import { effectiveGateway } from '../system/gateway.js'
 import { createRecharge, paymentDto, verifyRecharge } from './service.js'
+import { activityReference } from '../users/activity.js'
 
 export const registerPaymentRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { ctx: { db } }) => {
   app.addHook('preHandler', async (_request, reply) => {
@@ -27,7 +28,9 @@ export const registerPaymentRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
     const user = requireUser(request)
     const input = parse(z.object({ walletId: z.string().uuid().optional(), amountToman: z.number().int().min(10000).max(50000000) }).strict(), request.body)
     const key = parse(z.string().min(8).max(200), request.headers['idempotency-key'])
-    return { data: await createRecharge(db, user.id, input.walletId, input.amountToman * 10, key) }
+    const payment = await createRecharge(db, user.id, input.walletId, input.amountToman * 10, key)
+    activityReference(request, payment.id, ['creating', 'pending', 'unknown'].includes(payment.status))
+    return { data: payment }
   })
   const ownedPayment = async (id: string, userId: string) => {
     const payment = await db.query.walletPayments.findFirst({ where: t => eq(t.id, id) })

@@ -6,20 +6,17 @@ import { brandedSmtpFrom, smtpTransport } from '../outbound/smtp.js'
 import { smsSegments } from './parsgreen-templates.js'
 import { normalizeIranMobile } from '../../contracts/iran-mobile.js'
 import { internalEmail } from './email-address.js'
+import { isInsufficientParsGreenCredit, parsGreenSoapNamespace, signalInsufficientCredit, xmlEscape, type SmsCreditService } from '../notifications/parsgreen-credit-provider.js'
 export { normalizeIranMobile } from '../../contracts/iran-mobile.js'
 
 // SOAP 1.1 contract published by /Api/SendSMS.asmx?op=SendGroupSMS.
-const PARSGREEN_SOAP_NAMESPACE = 'http://ParsGreen.com/'
+const PARSGREEN_SOAP_NAMESPACE = parsGreenSoapNamespace
 
 function soapInteger(body: string, name: 'SendGroupSMSResult' | 'success'): number | null {
   const value = body.match(new RegExp(`<(?:[\\w.-]+:)?${name}(?:\\s[^>]*)?>\\s*(-?\\d+)\\s*</(?:[\\w.-]+:)?${name}>`))?.[1]
   if (value === undefined) return null
   const number = Number(value)
   return Number.isSafeInteger(number) ? number : null
-}
-
-function xmlEscape(value: string): string {
-  return value.replace(/[<>&'\"]/g, (char) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[char]!)
 }
 
 export function parsGreenRecipient(value: string): string {
@@ -86,11 +83,11 @@ export async function sendEmailOtp(to: string, code: string, purpose: 'login' | 
   }
 }
 
-export async function sendParsGreenSms(to: string, message: string, options: { stopOnUnknown?: boolean } = {}): Promise<{ developmentCode?: string }> {
-  return sendSmsWithFallback(to, message, () => message, options.stopOnUnknown)
+export async function sendParsGreenSms(to: string, message: string, options: { stopOnUnknown?: boolean; service?: SmsCreditService } = {}): Promise<{ developmentCode?: string }> {
+  return sendSmsWithFallback(to, message, () => message, options.stopOnUnknown, options.service)
 }
 
-async function sendSmsWithFallback(to: string, message: string, fallbackMessage: () => string, stopOnUnknown = false): Promise<{ developmentCode?: string }> {
+async function sendSmsWithFallback(to: string, message: string, fallbackMessage: () => string, stopOnUnknown = false, service: SmsCreditService = 'notifications'): Promise<{ developmentCode?: string }> {
   const config = getConfig()
   if (config.AUTH_DELIVERY_MODE === 'log') {
     if (isProduction()) throw new ProviderPermanentError('ارسال پیامک در محیط عملیاتی پیکربندی نشده است')
@@ -102,17 +99,17 @@ async function sendSmsWithFallback(to: string, message: string, fallbackMessage:
   }
   const recipient = parsGreenRecipient(to)
   try {
-    await sendSmsFrom(recipient, message, config.PARSGREEN_PRIMARY_FROM, 'primary')
+    await sendSmsFrom(recipient, message, config.PARSGREEN_PRIMARY_FROM, 'primary', service)
   } catch (error) {
     if (stopOnUnknown && error instanceof ProviderUnknownError) throw error
     // One bounded failover, not another OTP/challenge or a retry loop.
     if (config.PARSGREEN_PRIMARY_FROM === config.PARSGREEN_FROM) throw error
-    await sendSmsFrom(recipient, fallbackMessage(), config.PARSGREEN_FROM, 'fallback')
+    await sendSmsFrom(recipient, fallbackMessage(), config.PARSGREEN_FROM, 'fallback', service)
   }
   return {}
 }
 
-async function sendSmsFrom(recipient: string, message: string, sender: string, senderRoute: 'primary' | 'fallback'): Promise<void> {
+async function sendSmsFrom(recipient: string, message: string, sender: string, senderRoute: 'primary' | 'fallback', service: SmsCreditService): Promise<void> {
   const config = getConfig()
   const envelope = `<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -142,6 +139,7 @@ async function sendSmsFrom(recipient: string, message: string, sender: string, s
     // One requested recipient must be accepted. Transport acceptance is not a
     // handset delivery receipt; result=1 alone can still have success=0.
     if (!response.ok || fault || diagnostics.providerResult !== 1 || diagnostics.acceptedCount !== 1) {
+      if (isInsufficientParsGreenCredit(body)) signalInsufficientCredit(service)
       throw new Error('provider rejected message')
     }
     createLogger('sms-delivery').info({ senderRoute, status: 'accepted', ...smsSegments(message) }, 'ParsGreen accepted SMS (not a handset receipt)')
@@ -168,9 +166,9 @@ export async function sendSmsOtp(to: string, code: string, loginOrigin?: string)
     // The dedicated line gets direct text, never a legacy template. Render the
     // already-approved legacy pattern only if that primary attempt fails.
     const compact = host === 'parserver.ir' ? `پارس سرور: کد ورود ${code}؛ محرمانه\n@${host} #${code}` : `${directMessage}\n@${host} #${code}`
-    await sendSmsWithFallback(to, compact, () => pattern.replaceAll('%%', code))
+    await sendSmsWithFallback(to, compact, () => pattern.replaceAll('%%', code), false, 'otp')
     return { smsAutofill: true }
   }
-  if (frontendHost === 'parserver.ir' && config.AUTH_DELIVERY_MODE === 'live') return sendSmsWithFallback(to, directMessage, () => pattern.replaceAll('%%', code))
-  return sendParsGreenSms(to, directMessage)
+  if (frontendHost === 'parserver.ir' && config.AUTH_DELIVERY_MODE === 'live') return sendSmsWithFallback(to, directMessage, () => pattern.replaceAll('%%', code), false, 'otp')
+  return sendParsGreenSms(to, directMessage, { service: 'otp' })
 }

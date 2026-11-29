@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
+import { activityReference } from '../users/activity.js'
 import type { AppContext } from '../../app.js'
 import { parse } from '../../http/validate.js'
 import { requireUser } from '../../http/auth.js'
@@ -129,6 +130,7 @@ export const registerServerRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asy
       await queues.addProvision(result.order.id)
     }
 
+    activityReference(request, result.order.id, true)
     return reply.status(result.created ? 201 : 200).send({ data: await provisioningRow(db, user.id, result.order.id) })
   })
 
@@ -148,6 +150,7 @@ export const registerServerRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asy
     const op = await createServerActionOperation(db, server.id, mapped)
     await queues.addServerAction({ operationId: op.id, serverId: server.id, action: mapped })
     await recordServerActionAudit(db, user.id, server.id, mapped, true)
+    activityReference(request, op.id, true)
     return { data: { operationId: op.id, status: 'queued' } }
   })
 }

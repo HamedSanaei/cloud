@@ -11,7 +11,8 @@ import type { FastifyPluginAsync } from 'fastify'
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AppContext } from '../../app.js'
-import { users, wallets, orders, servers, providers, tickets, ticketReplies } from '../../db/schema.js'
+import { users, wallets, walletPayments, orders, servers, providers, tickets, ticketReplies } from '../../db/schema.js'
+import { readCustomerActivity } from '../users/activity.js'
 import { ticketToDto, transactionToDto } from '../../lib/dto.js'
 import { getConfig } from '../../config.js'
 import { syncHetznerInventory } from '../providers/hetzner/inventory.js'
@@ -100,6 +101,29 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
     reply.header('Cache-Control', 'private, no-store')
     return { data: await adminInboxCounts(ctx.db, requireAdmin(request).id) }
   })
+  app.get('/users/:id/activity', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    const { id } = parse(idParam, request.params)
+    return { data: await readCustomerActivity(ctx.db, id, request.query) }
+  })
+  app.get('/finance/tabapay', async (request, reply) => {
+    requireSuperAdmin(request)
+    reply.header('Cache-Control', 'private, no-store')
+    const { page, limit, paymentId } = parse(paging.pick({ page: true, limit: true }).extend({ paymentId: z.uuid().optional() }), request.query)
+    const where = paymentId ? eq(walletPayments.id, paymentId) : undefined
+    // wallet_payments is the durable TabaPay attempt table. Offline credits and
+    // other funding methods have no row here.
+    const [payments, [count]] = await Promise.all([
+      ctx.db.select({
+        id: walletPayments.id, userId: walletPayments.userId, email: users.email, firstName: users.firstName, lastName: users.lastName,
+        amountRial: walletPayments.amountRial, status: walletPayments.status, sandbox: walletPayments.sandbox,
+        createdAt: walletPayments.createdAt, updatedAt: walletPayments.updatedAt, providerReference: walletPayments.providerReference,
+      }).from(walletPayments).innerJoin(users, eq(users.id, walletPayments.userId)).where(where)
+        .orderBy(desc(walletPayments.createdAt), desc(walletPayments.id)).limit(limit).offset((page - 1) * limit),
+      ctx.db.select({ n: sql<number>`count(*)::int` }).from(walletPayments).where(where),
+    ])
+    return { data: pageData(payments.map(({ email, ...item }) => ({ ...item, email: internalEmail(email) ? '' : email })), count?.n ?? 0, page, limit) }
+  })
   app.get('/ticket-email-recipients', async (request, reply) => {
     requireSuperAdmin(request)
     reply.header('Cache-Control', 'private, no-store')
@@ -125,10 +149,6 @@ export const registerAdminConsoleRoutes: FastifyPluginAsync<{ ctx: AppContext }>
       createdAt: ticketReplies.createdAt, requestId: ticketReplies.requestId, sender: users.email, actor: ticketReplies.actorId }).from(ticketReplies)
       .innerJoin(users, eq(users.id, ticketReplies.actorId)).where(eq(ticketReplies.ticketId, id))
       .orderBy(asc(ticketReplies.createdAt), asc(ticketReplies.id))
-    const staffCreated = replies.some(message => message.requestId === record.ticket.id && message.actor !== record.ticket.userId)
-    const customerMessages = replies.filter(message => message.actor === record.ticket.userId)
-    const latest = customerMessages.at(-1)?.createdAt ?? (staffCreated ? null : record.ticket.createdAt)
-    await markAdminInboxSeen(ctx.db, requireAdmin(request).id, 'tickets', id, latest)
     return { data: { ...ticketToDto(record.ticket), ownerEmail: record.ownerEmail, ownerId: record.ticket.userId,
       createdAt: record.ticket.createdAt.toISOString(),
       replies: replies.map(({ actor, requestId: _requestId, ...message }) => ({ ...message, fromCustomer: actor === record.ticket.userId })) } }

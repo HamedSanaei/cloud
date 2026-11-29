@@ -62,6 +62,8 @@ const envSchema = z.object({
   PARSGREEN_PRIMARY_FROM: z.string().trim().min(1).default('9998883511'),
   PARSGREEN_FROM: z.string().default(''),
   PARSGREEN_ENDPOINT: z.string().url().default('https://login.parsgreen.com/Api/SendSMS.asmx'),
+  PARSGREEN_CREDIT_CHECK_SECONDS: z.coerce.number().int().min(30).max(86_400).default(300),
+  PARSGREEN_CREDIT_REMINDER_SECONDS: z.coerce.number().int().min(0).max(604_800).default(3600),
   PARSGREEN_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   PARSGREEN_APPROVED_PHONE_LOGIN_PATTERN: z.string().default(''),
 
