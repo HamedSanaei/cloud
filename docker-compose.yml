@@ -21,6 +21,21 @@ name: tofan-cloud
 #   API_IMAGE_SHA   backend image      (e.g. ghcr.io/hamedsanaei/cloud-api:sha-<sha>)
 # =============================================================================
 
+x-notification-environment: &notification-environment
+  FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL must be set}
+  AUTH_DELIVERY_MODE: ${AUTH_DELIVERY_MODE:-live}
+  SMTP_HOST: ${SMTP_HOST:?SMTP_HOST must be set}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD must be set}
+  SMTP_FROM: ${SMTP_FROM:?SMTP_FROM must be set}
+  PARSGREEN_SIGNATURE: ${PARSGREEN_SIGNATURE:?PARSGREEN_SIGNATURE must be set}
+  PARSGREEN_PRIMARY_FROM: ${PARSGREEN_PRIMARY_FROM:-9998883511}
+  PARSGREEN_FROM: ${PARSGREEN_FROM:?PARSGREEN_FROM must be set}
+  PARSGREEN_ENDPOINT: ${PARSGREEN_ENDPOINT:-https://login.parsgreen.com/Api/SendSMS.asmx}
+  PARSGREEN_TIMEOUT_MS: ${PARSGREEN_TIMEOUT_MS:-10000}
+
 services:
   cloud:
     image: ${IMAGE_SHA:?IMAGE_SHA must be set to a full GHCR image tag}
@@ -69,6 +84,7 @@ services:
       - tofan-cloud_net
       - platform-bridge
     environment:
+      <<: *notification-environment
       NODE_ENV: production
       APP_ENV: production
       HOST: 0.0.0.0
@@ -78,26 +94,13 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
-      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL must be set}
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
       DATA_AUTHORITY: ${DATA_AUTHORITY:-auto}
-      AUTH_DELIVERY_MODE: ${AUTH_DELIVERY_MODE:-live}
       AUTH_OTP_TTL_SECONDS: ${AUTH_OTP_TTL_SECONDS:-300}
       AUTH_OTP_RESEND_SECONDS: ${AUTH_OTP_RESEND_SECONDS:-45}
       AUTH_OTP_MAX_ATTEMPTS: ${AUTH_OTP_MAX_ATTEMPTS:-5}
       AUTH_OTP_MAX_RESENDS: ${AUTH_OTP_MAX_RESENDS:-4}
-      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST must be set}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD must be set}
-      SMTP_FROM: ${SMTP_FROM:?SMTP_FROM must be set}
-      PARSGREEN_SIGNATURE: ${PARSGREEN_SIGNATURE:?PARSGREEN_SIGNATURE must be set}
-      PARSGREEN_PRIMARY_FROM: ${PARSGREEN_PRIMARY_FROM:-9998883511}
-      PARSGREEN_FROM: ${PARSGREEN_FROM:?PARSGREEN_FROM must be set}
       PARSGREEN_APPROVED_PHONE_LOGIN_PATTERN: ${PARSGREEN_APPROVED_PHONE_LOGIN_PATTERN:-}
-      PARSGREEN_ENDPOINT: ${PARSGREEN_ENDPOINT:-https://login.parsgreen.com/Api/SendSMS.asmx}
-      PARSGREEN_TIMEOUT_MS: ${PARSGREEN_TIMEOUT_MS:-10000}
       TABAPAY_ENABLED: ${TABAPAY_ENABLED:-false}
       TABAPAY_MERCHANT: ${TABAPAY_MERCHANT:-}
       TABAPAY_SANDBOX: ${TABAPAY_SANDBOX:-false}
@@ -160,6 +163,7 @@ services:
     networks:
       - tofan-cloud_net
     environment:
+      <<: *notification-environment
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set (postgres://...)}
       PLATFORM_API_URL: ${PLATFORM_API_URL:-}
