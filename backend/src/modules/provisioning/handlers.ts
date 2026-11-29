@@ -1,5 +1,8 @@
 import { enqueueSms, dispatchSms } from '../notifications/sms.js'
 import { dispatchTicketReplyEmails } from '../tickets/email.js'
+import { dispatchServerActivationEmails, enqueueServerActivationEmail } from '../servers/activation-email.js'
+import { quotedHetznerTraffic } from '../pricing/hetzner-traffic.js'
+import { isTrafficByteCount } from '../../contracts/home-tariffs.js'
 import { sweepSmsEvents, smsToman, smsDate } from '../notifications/sms-events.js'
 import { isRenewalPriceBlocked, latestApprovedEuro, renewalPrice } from '../pricing/renewal.js'
 import { fxMaxAgeMs, getActiveFxRate } from '../pricing/service.js'
@@ -43,7 +46,7 @@ import { advancePrimaryIpv4 } from '../servers/primary-ip-operation.js'
 import { replacePrimaryIpv4 } from '../servers/primary-ip-request.js'
 import { notifyServerOperation, publishNotification } from '../notifications/service.js'
 import type { ManagementAction } from '../providers/customer.interface.js'
-import { purgeExpiredServerSecrets, sealServerSecret } from '../servers/secrets.js'
+import { purgeExpiredServerSecrets, sealServerSecret, startInitialPasswordWindow } from '../servers/secrets.js'
 import { settleRejectedProvision } from './rejection.js'
 import { recordEvent } from '../system/events.js'
 
@@ -555,9 +558,10 @@ export async function handleServerSync(ctx: HandlerContext, data: { serverId?: s
     const delivery = await Promise.allSettled([
       sweepSmsEvents(db).then(() => dispatchSms(db)),
       dispatchTicketReplyEmails(db),
+      dispatchServerActivationEmails(db),
     ])
     for (const [index, result] of delivery.entries()) {
-      if (result.status === 'rejected') deliveryLogger.error({ channel: index === 0 ? 'sms' : 'email' }, 'notification dispatch failed')
+      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'activation-email'][index] }, 'notification dispatch failed')
     }
     await purgeExpiredServerSecrets(db)
     const pending = await db.query.servers.findMany({ where: (t) => inArray(t.status, ['provisioning', 'active', 'suspended']) })
@@ -591,10 +595,10 @@ export async function handleServerSync(ctx: HandlerContext, data: { serverId?: s
 async function finishServerActivation(db: DbClient, serverId: string, view: ProviderServerView) {
   await db.transaction(async (tx) => {
     const [server] = await tx.select().from(servers).where(eq(servers.id, serverId)).for('update').limit(1)
-    if (!server || server.subscriptionId) return
+    if (!server || server.subscriptionId || server.providerServerId !== view.providerServerId || view.state !== 'active') return
     const order = await tx.query.orders.findFirst({ where: (t) => eq(t.id, server.orderId) })
     if (!order || (order.status !== 'provisioning' && order.status !== 'requires_review')) return
-    await activateServer(tx, server.id, view)
+    const activatedAt = await activateServer(tx, server.id, view)
     const sub = await createSubscription(tx, {
       userId: order.userId, serverId: server.id, orderId: order.id,
       priceRial: order.totalRial, billingInterval: order.billingInterval,
@@ -604,6 +608,13 @@ async function finishServerActivation(db: DbClient, serverId: string, view: Prov
     const initialInvoice = await tx.query.invoices.findFirst({ where: t => eq(t.orderId, order.id) })
     if (initialInvoice) await tx.update(invoices).set({ snapshot: { ...(initialInvoice.snapshot as Record<string, unknown>), periodStart: sub.currentPeriodStart.toISOString(), periodEnd: sub.currentPeriodEnd.toISOString() } }).where(eq(invoices.id, initialInvoice.id))
     await tx.update(orders).set({ status: 'active', updatedAt: new Date() }).where(eq(orders.id, order.id))
+    if (server.provider === 'hetzner') {
+      const quote = order.quoteId ? await tx.query.quotes.findFirst({ where: t => and(eq(t.id, order.quoteId!), eq(t.userId, server.userId)),
+        columns: { pricingSnapshot: true } }) : undefined
+      const rawAllowance = view.metadata?.includedTrafficBytes
+      const allowance = quotedHetznerTraffic(quote?.pricingSnapshot) ?? (isTrafficByteCount(rawAllowance) ? rawAllowance : null)
+      await enqueueServerActivationEmail(tx, server, order, view, activatedAt, allowance, await startInitialPasswordWindow(tx, server, activatedAt))
+    }
     await tx.insert(orderEvents).values({ orderId: order.id, fromStatus: order.status, toStatus: 'active', reason: 'provider server is running' })
     await publishNotification(tx, { userId: order.userId, eventKey: `order:${order.id}:active`,
       title: 'سرور شما آماده است', body: `سرور «${order.hostname}» با موفقیت ساخته شد.`, type: 'success',

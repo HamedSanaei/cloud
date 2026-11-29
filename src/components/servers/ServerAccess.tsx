@@ -4,7 +4,7 @@ import { Card } from '../ui/Card'
 import { CopyableIp } from '../ui/CopyableIp'
 import { Select } from '../ui/FormControls'
 import { useApiQuery } from '../../hooks/useApiQuery'
-import { actionLabels, getServerImages, type ManagementAction, type ServerAccessBlock, type ServerDetail, type ServerOperation } from '../../lib/serverManagement'
+import { actionLabels, getServerImages, retryActivationEmail, type ManagementAction, type ServerAccessBlock, type ServerDetail, type ServerOperation } from '../../lib/serverManagement'
 import { formatFaDateTime } from '../../lib/format'
 
 type RecoveryTab = 'operations' | 'network'
@@ -63,12 +63,13 @@ export function ServerAccess({ server, busy, loading, stale, ask, reveal, rechec
           {server.initialPasswordOperationId && <div><dt>کاربر ورود اولیه</dt><dd><bdi>root</bdi></dd></div>}
         </dl>
         {server.initialPasswordOperationId && !stale && !pending ? <>
-          <p>برای نخستین اتصال SSH از نشانی سرور و رمز اولیهٔ زیر استفاده کنید. رمز اولیه در نشست ثبت سفارش، برای زمان محدود و یک‌بار قابل دریافت است.</p>
+          <p>برای نخستین اتصال SSH از نشانی سرور و رمز اولیهٔ زیر استفاده کنید. رمز اولیه تا ۳۰ دقیقه پس از فعال‌سازی، در نشست ثبت سفارش و یک‌بار قابل دریافت است.</p>
           <Button onClick={() => reveal(server.initialPasswordOperationId!)}>دریافت امن رمز اولیه</Button>
         </> : server.lifecycle === 'provisioning' ? <p>پس از آماده‌شدن سرور، امکان ورود را از همین بخش بررسی کنید.</p>
           : pending ? <p>ابتدا نتیجهٔ عملیات در حال پیگیری را بررسی کنید.</p>
             : <p>رمز اولیه در این نشست در دسترس نیست. با اطلاعات ورود فعلی متصل شوید. اگر آن را ندارید، وضعیت بازنشانی رمز را در همین صفحه بررسی کنید یا با پشتیبانی تماس بگیرید.</p>}
       </>}
+      {server.activationEmail && <ActivationEmailStatus server={server} recheck={recheck} />}
     </Card>}
     <Card>
       <h2>نصب مجدد سیستم‌عامل</h2>
@@ -84,6 +85,30 @@ export function ServerAccess({ server, busy, loading, stale, ask, reveal, rechec
         : <p className="server-notice">رمز جدید پس از تأیید عملیات، تنها در نشست درخواست‌کننده و فقط یک‌بار قابل دریافت است.</p>}
       <ServerCredentialList server={server} reveal={reveal} />
     </Card>
+  </div>
+}
+
+function ActivationEmailStatus({ server, recheck }: { server: ServerDetail; recheck: () => void }) {
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState('')
+  const email = server.activationEmail!
+  const labels: Record<string, string> = {
+    accepted: 'به سرویس ایمیل تحویل داده شد',
+    pending: email.attempts ? 'در انتظار تلاش دوباره' : 'در صف ارسال',
+    sending: 'در حال ارسال',
+    rejected: 'ارسال ناموفق بود',
+    unknown: 'نتیجهٔ ارسال نامشخص است. برای بررسی با پشتیبانی تماس بگیرید.',
+    skipped_recipient: 'ارسال نیازمند ایمیل تأییدشده و سرور فعال است.',
+    blocked_configuration: 'سرویس ایمیل آمادهٔ ارسال نبود.',
+  }
+  return <div className="server-notice"><strong>ایمیل آماده‌شدن سرور</strong>
+    <p>{labels[email.status] ?? 'وضعیت در دسترس نیست'} · <time dateTime={email.updatedAt}>{formatFaDateTime(email.updatedAt)}</time></p>
+    {email.canRetry && server.lifecycle === 'ready' && server.status === 'active' && <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={async () => {
+      setBusy(true); setMessage('')
+      try { await retryActivationEmail(server.id); setMessage('ارسال دوباره در صف قرار گرفت.'); recheck() }
+      catch (failure) { setMessage(failure instanceof Error ? failure.message : 'درخواست ارسال دوباره ثبت نشد.') }
+      finally { setBusy(false) }
+    }}>درخواست ارسال دوباره</Button>}
+    {message && <p role="status">{message}</p>}
   </div>
 }
 

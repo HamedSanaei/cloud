@@ -139,10 +139,9 @@ describe('Hetzner account routing and live catalog', () => {
       const index = types.findIndex(type => type.name === offer.name)
       expect(offeredPeriods(offer.billingOptions)).toEqual(['hourly', 'monthly'])
       expect(retailBilling(offer.billingOptions, 'monthly').native.amount).toBe(['5.59', '10.09123456', '17.09'][index])
-      expect(offer.raw).toMatchObject({ trafficTariff: {
-        grossPerTb: offer.location === 'sin' ? '7.4' : '1',
-        includedTrafficBytes: (offer.location === 'sin' ? [0.5, 1, 2][index]! : 20) * 2 ** 40,
-      } })
+      const allowance = (offer.location === 'sin' ? [0.5, 1, 2][index]! : 20)
+      expect(offer.raw).toMatchObject({ providerIncludedTrafficBytes: allowance * 2 ** 40,
+        trafficTariff: { grossPerTb: offer.location === 'sin' ? '7.4' : '1' } })
     }
     // A price from another currency, region, or server type cannot back this offer.
     serverTypes[0]!.prices[0] = { ...serverTypes[0]!.prices[0]!, location: { name: 'other' } }
@@ -152,7 +151,7 @@ describe('Hetzner account routing and live catalog', () => {
     for (const offer of mismatched) {
       expect(offeredPeriods(offer.billingOptions)).toEqual(['hourly'])
       const expectedReason = { cpx02: 'server_location_mismatch', cpx12: 'server_currency_mismatch', cpx22: 'server_monthly_missing' }
-      expect(offer.raw).toMatchObject({ includedTrafficBytes: 20 * 2 ** 40, monthlyUnavailableReasons: [expectedReason[offer.name as keyof typeof expectedReason]] })
+      expect(offer.raw).toMatchObject({ providerIncludedTrafficBytes: 20 * 2 ** 40, monthlyUnavailableReasons: [expectedReason[offer.name as keyof typeof expectedReason]] })
       expect(offer.raw).not.toHaveProperty('trafficTariff')
     }
   })

@@ -15,12 +15,24 @@ export function decryptOutput(value: string, aad: string) { return unseal(Buffer
 export async function purgeExpiredServerSecrets(db: DbClient) {
   await db.update(serverSecrets).set({ encrypted: null }).where(and(lte(serverSecrets.expiresAt, new Date()), isNotNull(serverSecrets.encrypted)))
 }
+const initialPasswordWindow = 30 * 60000
 export async function sealServerSecret(tx: DbOrTx, server: typeof servers.$inferSelect, operation: typeof providerOperations.$inferSelect, value: string,
   sessionId = (operation.requestMetadata as { sessionId?: string })?.sessionId) {
   if (!sessionId) return // System-initiated work cannot expose a password to an arbitrary session.
   const aad = `${server.userId}:${server.id}:${operation.id}`
   await tx.insert(serverSecrets).values({ userId: server.userId, serverId: server.id, sessionId, operationId: operation.id, kind: 'password',
-    encrypted: encryptOutput(value, aad), expiresAt: new Date(Date.now() + 5 * 60000) }).onConflictDoNothing()
+    encrypted: encryptOutput(value, aad), expiresAt: new Date(Date.now() + (operation.kind === 'provision' ? initialPasswordWindow : 5 * 60000)) }).onConflictDoNothing()
+}
+
+export async function startInitialPasswordWindow(tx: DbOrTx, server: typeof servers.$inferSelect, activatedAt: Date) {
+  const provision = tx.select({ id: providerOperations.id }).from(providerOperations).where(and(
+    eq(providerOperations.referenceId, server.orderId), eq(providerOperations.referenceType, 'order'), eq(providerOperations.kind, 'provision'),
+  ))
+  const updated = await tx.update(serverSecrets).set({ expiresAt: new Date(activatedAt.getTime() + initialPasswordWindow) })
+    .where(and(eq(serverSecrets.serverId, server.id), eq(serverSecrets.userId, server.userId), eq(serverSecrets.kind, 'password'),
+      isNull(serverSecrets.claimedAt), isNotNull(serverSecrets.encrypted), gt(serverSecrets.expiresAt, activatedAt), inArray(serverSecrets.operationId, provision)))
+    .returning({ id: serverSecrets.id })
+  return updated.length > 0
 }
 export async function claimServerPassword(db: DbClient, user: SessionUser, serverId: string, operationId: string) {
   const server = await getServerForUser(db, user.id, serverId)

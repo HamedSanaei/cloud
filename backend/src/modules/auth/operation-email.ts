@@ -67,13 +67,12 @@ async function start(db: DbClient, user: SessionUser, kind: typeof operationKind
     const locked = previous ? (await tx.select().from(authChallenges).where(eq(authChallenges.id, previous.id)).for('update'))[0] : undefined
     if (locked && locked.attempts >= locked.maxAttempts) throw new ForbiddenError('تعداد تلاش‌ها به حد مجاز رسیده است')
     return issueChallenge(tx, { kind, identifier, userId: user.id, payload: { sessionId: user.sessionId, email: to, ...data },
-      ...(locked ? { attempts: locked.attempts, expiresAt: locked.expiresAt, resendCount: locked.resendCount + 1 } : {}) })
+      ...(locked ? { attempts: locked.attempts, ...(kind === accountKind ? { expiresAt: locked.expiresAt } : {}),
+        resendCount: locked.resendCount + 1 } : {}) })
   })
-  const issuedAt = Date.now()
   const sent = await sendEmailOtp(to, challenge.code, kind === operationKind ? 'operation' : 'account', challenge.expiresIn)
   await recordEmailDelivery(db, challenge.token)
-  const elapsed = Math.floor((Date.now() - issuedAt) / 1000)
-  return { token: challenge.token, expiresIn: Math.max(challenge.expiresIn - elapsed, 0),
+  return { token: challenge.token, expiresIn: Math.max(0, Math.ceil((challenge.expiresAt.getTime() - Date.now()) / 1000)),
     resendAfter: challenge.resendAfter, destination: maskEmail(to), ...sent }
 }
 

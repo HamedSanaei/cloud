@@ -124,7 +124,7 @@ export async function readCatalog(client: HetznerClient, clean: (value: string) 
           ...(ipMonthly !== undefined ? { ipv4MonthlyCapGross: ipMonthly } : {}),
           ...(monthlyCap ? { monthlyCapGross: monthlyCap } : {}),
           ...(monthlyUnavailableReasons.length ? { monthlyUnavailableReasons } : {}),
-          includedTrafficBytes,
+          providerIncludedTrafficBytes: includedTrafficBytes,
           ...(grossPerTb ? {
             trafficTariff: { source: 'hetzner-server-type-location', location: code, currency, grossPerTb, includedTrafficBytes },
           } : {}),

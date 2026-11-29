@@ -60,6 +60,31 @@ describe.skipIf(!dbAvailable)('checkout funding, datacenter sales and Issue #3',
   const quoteFor = (userId: string) => createQuote(ctx.db, { userId, offerId: offer.id, locationCode: 'FRA-01', billingOption: { billingCycle: 'hourly' }, billingPeriod: 'hourly', operatingSystem: 'ubuntu-24.04' })
   const body = (walletId: string) => ({ name: 'checkout-server', walletId, offerId: offer.id, os: 'ubuntu-24.04', billingPeriod: 'hourly' })
 
+  it('retains the attempt budget and issues one fresh full-lifetime checkout code on concurrent resend', async () => {
+    const a = await account(), quote = await quoteFor(a.user.id)
+    await creditWallet(ctx.db, a.user.id, a.wallet.id, minimumCreationBalanceRial(quote.totalRial, 'HOURLY'), { type: 'manual_credit' })
+    const payload = { ...body(a.wallet.id), expectedTotalRial: quote.totalRial }, intent = { action: 'create' as const, key: 'fresh-checkout-ttl', payload }
+    const old = await operationEmailHeaders(app, ctx.db, a.user.id, a.headers, intent)
+    const oldExpiry = new Date(Date.now() + 10_000)
+    await ctx.db.update(authChallenges).set({ expiresAt: oldExpiry, resendAfter: new Date(0), attempts: 1 }).where(eq(authChallenges.userId, a.user.id))
+    const send = () => app.inject({ method: 'POST', url: '/api/auth/operation-email/start', headers: a.headers, payload: intent, remoteAddress: '192.0.2.92' })
+    const pair = await Promise.all([send(), send()])
+    expect(pair.map(res => res.statusCode).sort()).toEqual([202, 429])
+    const replacement = pair.find(res => res.statusCode === 202)!.json().data
+    const row = await ctx.db.query.authChallenges.findFirst({ where: t => and(eq(t.userId, a.user.id), isNull(t.consumedAt)) })
+    expect(row).toMatchObject({ attempts: 1, resendCount: 1 })
+    expect(row!.expiresAt.getTime() - oldExpiry.getTime()).toBeGreaterThan(60_000)
+    expect(replacement.resendAfter).toBe(60)
+    expect(replacement.expiresIn).toBeGreaterThanOrEqual(configuration.getConfig().AUTH_OTP_TTL_SECONDS - 1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(oldExpiry.getTime() + 1)
+      expect((await app.inject({ method: 'POST', url: '/api/v1/servers', headers: old, payload })).statusCode).toBe(400)
+      const next = { ...old, 'x-operation-token': replacement.token, 'x-operation-code': replacement.developmentCode }
+      expect((await app.inject({ method: 'POST', url: '/api/v1/servers', headers: next, payload })).statusCode).toBe(201)
+    } finally { vi.useRealTimers() }
+  })
+
   it('requires a verified account and a single valid code bound to the exact checkout and session', async () => {
     const a = await account(), quote = await quoteFor(a.user.id)
     await creditWallet(ctx.db, a.user.id, a.wallet.id, minimumCreationBalanceRial(quote.totalRial, 'HOURLY'), { type: 'manual_credit' })
@@ -142,14 +167,17 @@ describe.skipIf(!dbAvailable)('checkout funding, datacenter sales and Issue #3',
       await enableAllOffersForSale(ctx.db, 'hetzner')
       const customer = await account()
       const publicOffer = (await app.inject('/api/public/home-prices')).json().data.hetzner.find((row: { id: string }) => row.id === stored.id)
-      expect(publicOffer).toMatchObject({ hourly: expect.any(Number), monthly: expect.any(Number), includedTrafficBytes: included,
-        trafficOverage: { perTbRial: expect.any(Number), includedBytes: included } })
+      expect(publicOffer).toMatchObject({ hourly: expect.any(Number), monthly: expect.any(Number), includedTrafficBytes: 500_000_000_000,
+        trafficOverage: { perTbRial: expect.any(Number), includedBytes: 500_000_000_000 } })
       expect(JSON.stringify(publicOffer)).not.toMatch(/grossPerTb|monthlyCapGross|fixture/)
       const storefront = (await app.inject('/api/catalog/storefront')).json().data.offers.find((row: { id: string }) => row.id === stored.id)
       expect(storefront.prices).toEqual(expect.arrayContaining([expect.objectContaining({ period: 'monthly', totalRial: publicOffer.monthly })]))
       const quote = await createQuote(ctx.db, { userId: customer.user.id, offerId: stored.id, locationCode: 'sin',
         billingOption: { billingCycle: hetznerPrepaidMonth }, billingPeriod: 'monthly', operatingSystem: '11' })
       expect(quote.totalRial).toBe(publicOffer.monthly)
+      expect(quote.pricingSnapshot).toMatchObject({ trafficAllowance: {
+        policy: 'hetzner-decimal-tiers-v1', providerIncludedBytes: included, includedBytes: 500_000_000_000,
+      } })
       for (const scope of ['all', 'hetzner']) {
         const response = await app.inject('/api/public/home-tariffs?scope=' + scope)
         expect(response.body).toContain(`offer=${stored.id}&amp;period=monthly&amp;location=sin`)
@@ -157,7 +185,7 @@ describe.skipIf(!dbAvailable)('checkout funding, datacenter sales and Issue #3',
         expect(response.body).toContain('<summary aria-label="سنگاپور"><img src="/flags/sg.svg"')
         expect(response.body).toContain('<bdi>Singapore، sin</bdi>')
         expect(response.body).toContain(new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(publicOffer.monthly / 10) + ' تومان')
-        expect(response.body).toContain('۰٫۵۴۹۷۵۵۸۱۳۸۸۸ TB')
+        expect(response.body).toContain('۰٫۵ TB')
         expect(response.body).not.toContain('قیمت ماهانهٔ معتبر در دسترس نیست')
       }
       expect(await ctx.db.query.invoices.findMany({ where: t => eq(t.userId, customer.user.id) })).toEqual([])

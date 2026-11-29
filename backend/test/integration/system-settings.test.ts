@@ -86,6 +86,24 @@ describe.skipIf(!dbAvailable)('store system security and real ledger integration
     await ctx.db.update(users).set({ status: 'disabled', role: 'super_admin' }).where(eq(users.id, second.user.id))
     expect((await send(second, 'GET', base + '/hetzner-margin')).statusCode).toBe(401)
   })
+  it('finds an exact verified regular account and grants or removes the existing management roles', async () => {
+    const owner = await account(), customer = await account('user'), admin = await account('admin')
+    const routes = base + '/admin-roles'
+    const lookup = { query: customer.user.email.toUpperCase() }
+    expect((await send(admin, 'POST', routes + '/lookup', lookup)).statusCode).toBe(403)
+    expect((await send(owner, 'POST', routes + '/lookup', lookup)).json().data).toBeNull()
+    await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, customer.user.id))
+    expect((await send(owner, 'POST', routes + '/lookup', lookup)).json().data)
+      .toEqual({ id: customer.user.id, email: customer.user.email, role: 'user' })
+    const body = { id: customer.user.id, password, totp: currentTotp(owner.secret), confirm: true }
+    expect((await send(admin, 'POST', routes, { ...body, role: 'super_admin' })).statusCode).toBe(403)
+    expect((await send(owner, 'POST', routes, { ...body, role: 'admin', expectedRole: 'user' })).statusCode).toBe(200)
+    expect((await send(owner, 'POST', routes, { ...body, role: 'super_admin', expectedRole: 'user' })).statusCode).toBe(409)
+    expect((await send(owner, 'POST', routes, { ...body, role: 'user', expectedRole: 'admin' })).statusCode).toBe(200)
+    expect((await send(owner, 'POST', routes, { ...body, role: 'super_admin', expectedRole: 'user' })).statusCode).toBe(200)
+    expect((await send(owner, 'POST', routes, { ...body, role: 'user', expectedRole: 'super_admin' })).statusCode).toBe(200)
+    expect((await ctx.db.query.users.findFirst({ where: t => eq(t.id, customer.user.id) }))?.role).toBe('user')
+  })
   it('allows active Super Admins without extra MFA and denies regular users and unauthorized uploads', async () => {
     const user = await account('user'), other = await account('admin'), admin = await account()
     expect((await app.inject(base + '/logs')).statusCode).toBe(401)

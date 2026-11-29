@@ -5,12 +5,12 @@ import type { DbOrTx } from '../../db/index.js'
 import { authChallenges } from '../../db/schema.js'
 import { AppError, BadRequestError, ForbiddenError } from '../../lib/errors.js'
 
-export type ChallengeKind = 'email_login' | 'email_register' | 'phone_login' | 'phone_register' | 'phone_recovery' | 'phone_operation' | 'password_recovery' | 'totp' | 'google_oauth' | 'server_operation_email' | 'account_email'
+export type ChallengeKind = 'email_login' | 'email_register' | 'phone_login' | 'phone_register' | 'phone_recovery' | 'phone_operation' | 'account_phone' | 'password_recovery' | 'totp' | 'google_oauth' | 'server_operation_email' | 'account_email'
 
 // Keep SMS attempt limits and cooldown configuration independent of email.
 const SMS_MAX_ATTEMPTS = 3
 const EMAIL_RESEND_SECONDS = 60
-const smsKinds = ['phone_login', 'phone_register', 'phone_recovery', 'phone_operation']
+const smsKinds = ['phone_login', 'phone_register', 'phone_recovery', 'phone_operation', 'account_phone']
 const emailKinds: ChallengeKind[] = ['email_login', 'email_register', 'password_recovery', 'server_operation_email', 'account_email']
 function lockedOtp(): AppError {
   return new AppError(403, 'otp_locked', 'تعداد تلاش‌ها بیش از حد مجاز است؛ پس از پایان اعتبار کد، دوباره درخواست دهید', { attemptsRemaining: 0 })
@@ -55,6 +55,7 @@ export async function issueChallenge(
   const token = `ch_${randomBytes(32).toString('base64url')}`
   const code = input.code ?? String(randomInt(0, 1_000_000)).padStart(6, '0')
   const now = Date.now()
+  const expiresAt = input.expiresAt ?? new Date(now + config.AUTH_OTP_TTL_SECONDS * 1000)
 
   if (smsKinds.includes(input.kind)) {
     return db.transaction(async tx => {
@@ -81,7 +82,7 @@ export async function issueChallenge(
         attempts: continuing ? previous.attempts : 0, resendCount: continuing ? previous.resendCount + 1 : 0,
         expiresAt, resendAfter: new Date(Date.now() + config.AUTH_OTP_RESEND_SECONDS * 1000),
       })
-      return { token, code, expiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)), resendAfter: config.AUTH_OTP_RESEND_SECONDS }
+      return { token, code, expiresAt, expiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)), resendAfter: config.AUTH_OTP_RESEND_SECONDS }
     })
   }
 
@@ -100,7 +101,7 @@ export async function issueChallenge(
       maxAttempts: config.AUTH_OTP_MAX_ATTEMPTS,
       attempts: previous?.attempts ?? input.attempts ?? 0,
       resendCount: previous ? previous.resendCount + 1 : input.resendCount ?? 0,
-      expiresAt: input.expiresAt ?? new Date(now + config.AUTH_OTP_TTL_SECONDS * 1000),
+      expiresAt,
       resendAfter: new Date(Date.now() + resendSeconds * 1000),
     })
   }
@@ -126,7 +127,8 @@ export async function issueChallenge(
   return {
     token,
     code,
-    expiresIn: input.expiresAt ? Math.max(0, Math.floor((input.expiresAt.getTime() - Date.now()) / 1000)) : config.AUTH_OTP_TTL_SECONDS,
+    expiresAt,
+    expiresIn: Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000)),
     resendAfter: resendSeconds,
   }
 }

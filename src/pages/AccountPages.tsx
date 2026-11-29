@@ -18,7 +18,7 @@ import type { Session } from '../lib/types'
 import { useAuth } from '../auth/AuthContext'
 import { EmailCode, type ActiveEmailChallenge } from '../components/EmailConfirmation'
 import { Modal } from '../components/ui/Modal'
-import { cancelAccountEmail, startAccountEmail, verifyAccountEmail } from '../lib/operationEmail'
+import { cancelAccountEmail, startAccountEmail, startAccountPhone, verifyAccountEmail, verifyAccountPhone } from '../lib/operationEmail'
 
 function savedEmailCheck(key: string | undefined): { address: string; challenge: ActiveEmailChallenge } | undefined {
   if (!key) return
@@ -36,6 +36,9 @@ export function ProfilePage() {
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [mobile, setMobile] = useState('')
+  const [phoneOpen, setPhoneOpen] = useState(false)
+  const [phoneDraft, setPhoneDraft] = useState(''), [phonePassword, setPhonePassword] = useState(''), [phoneTotp, setPhoneTotp] = useState('')
+  const [pendingPhone, setPendingPhone] = useState<ActiveEmailChallenge>()
   const [nationalCode, setNationalCode] = useState('')
   const [email, setEmail] = useState('')
   const [emailToVerify, setEmailToVerify] = useState(() => pendingCheck?.address ?? '')
@@ -85,7 +88,7 @@ export function ProfilePage() {
     }
     setSaving(true)
     try {
-      await updateProfile({ firstName, lastName, mobile, nationalCode, email, legalEnabled: legal, companyName, nationalId, registrationNumber, economicCode })
+      await updateProfile({ firstName, lastName, nationalCode, email, legalEnabled: legal, companyName, nationalId, registrationNumber, economicCode })
       await refresh()
       profile.refetch()
       showToast('اطلاعات پروفایل ذخیره شد.')
@@ -132,7 +135,14 @@ export function ProfilePage() {
                 onChange={event => { setFirstName(event.target.value); setNameErrors(current => ({ ...current, firstName: undefined })) }} />
               <Input label="نام خانوادگی" hint="حداکثر ۱۰۰ نویسه" maxLength={100} error={nameErrors.lastName} placeholder="نام خانوادگی خود را وارد کنید" value={lastName}
                 onChange={event => { setLastName(event.target.value); setNameErrors(current => ({ ...current, lastName: undefined })) }} />
-              <Input label="شماره همراه" type="tel" inputMode="numeric" placeholder="09xxxxxxxxx" value={mobile} onChange={(event) => setMobile(event.target.value)} />
+              <div className="form-stack">
+                <Input label="شماره همراه" type="tel" dir="ltr" value={mobile} readOnly />
+                <p role="status">{profile.data?.mobileVerified ? 'شمارهٔ همراه تأیید شده است.' : mobile ? 'شمارهٔ همراه هنوز تأیید نشده است.' : 'شمارهٔ همراه ثبت نشده است.'}</p>
+                <Button type="button" variant="secondary" disabled={!profile.data} onClick={() => {
+                  if (!pendingPhone || pendingPhone.expires <= Date.now()) { setPendingPhone(undefined); setPhoneDraft(profile.data?.mobileVerified ? '' : mobile) }
+                  setPhoneOpen(true)
+                }}>{profile.data?.mobileVerified ? 'تغییر شمارهٔ همراه' : 'تأیید شمارهٔ همراه'}</Button>
+              </div>
               <div className="identity-field">
                 <Input label="کد ملی" inputMode="numeric" placeholder="کد ملی خود را وارد کنید" hint="کد ملی باید متعلق به صاحب شماره همراه باشد." value={nationalCode} onChange={(event) => setNationalCode(event.target.value)} />
                 <Button variant="secondary" size="sm" type="button" disabled={verifying} onClick={verify}>{verifying ? 'در حال بررسی...' : 'احراز هویت'}</Button>
@@ -165,6 +175,26 @@ export function ProfilePage() {
         </>
       )}
       <div className="page-footer-actions"><Button type="submit" icon={<Save size={18} />} disabled={saving || profile.loading || !!profile.error}>{saving ? 'در حال ذخیره...' : 'ذخیره تغییرات'}</Button></div>
+      <Modal open={phoneOpen && !!profile.data} title="تأیید شمارهٔ همراه" trapFocus onClose={() => {
+        setPhoneOpen(false); setPhonePassword(''); setPhoneTotp('')
+      }}>
+        {phoneOpen && <EmailCode channel="sms" initialChallenge={pendingPhone} confirmLabel="تأیید شمارهٔ همراه"
+          start={token => startAccountPhone(phoneDraft, token ? { token } : { password: phonePassword || undefined, totp: phoneTotp || undefined })}
+          onChallenge={challenge => { setPendingPhone(challenge); setPhonePassword(''); setPhoneTotp('') }}
+          submit={async proof => {
+            await verifyAccountPhone(proof)
+            setPhoneOpen(false); setPendingPhone(undefined); profile.refetch(); await refresh()
+            showToast('شمارهٔ همراه حساب تأیید شد.')
+          }}
+          cancel={() => { setPhoneOpen(false); setPhonePassword(''); setPhoneTotp('') }}>
+          <Input label="شمارهٔ همراه برای تأیید" type="tel" dir="ltr" placeholder="09xxxxxxxxx" maxLength={30} value={phoneDraft}
+            onChange={event => setPhoneDraft(toAsciiDigits(event.target.value))} />
+          {profile.data?.mobileVerified && <Input label="رمز فعلی حساب" type="password" autoComplete="current-password"
+            value={phonePassword} onChange={event => setPhonePassword(event.target.value)} />}
+          {profile.data?.emailChangeTotp && <Input label="کد برنامهٔ دومرحله‌ای" inputMode="numeric" dir="ltr" maxLength={6}
+            value={phoneTotp} onChange={event => setPhoneTotp(toAsciiDigits(event.target.value).replace(/\D/g, ''))} />}
+        </EmailCode>}
+      </Modal>
       <Modal open={!!emailToVerify && !!profile.data} title="تأیید ایمیل حساب" trapFocus onClose={() => closeEmail()}>
         {emailToVerify && <EmailCode
           initialChallenge={pendingCheck?.address === emailToVerify ? pendingCheck.challenge : undefined}

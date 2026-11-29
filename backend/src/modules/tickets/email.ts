@@ -4,8 +4,7 @@ import { getConfig } from '../../config.js'
 import type { DbClient, DbOrTx } from '../../db/index.js'
 import { ticketReplies, ticketReplyEmails, tickets, users } from '../../db/schema.js'
 import { internalEmail } from '../auth/email-address.js'
-import { openSmtp } from '../outbound/client.js'
-import { brandedSmtpFrom, smtpTransport } from '../outbound/smtp.js'
+import { sendNotificationEmail } from '../outbound/smtp.js'
 
 const hash = (email: string) => createHash('sha256').update(email).digest('hex')
 
@@ -16,30 +15,15 @@ export async function enqueueTicketReplyEmail(db: DbOrTx, replyId: string, userI
   await db.insert(ticketReplyEmails).values({ replyId, recipientHash: hash(user.email) }).onConflictDoNothing()
 }
 
-type Delivery = 'accepted' | 'retry' | 'unknown' | 'rejected' | 'blocked_configuration' | 'skipped_recipient'
-
-async function sendTicketReplyEmail(to: string, ticketId: string, replyId: string): Promise<Delivery> {
+async function sendTicketReplyEmail(to: string, ticketId: string, replyId: string) {
   const config = getConfig()
-  if (config.AUTH_DELIVERY_MODE !== 'live' || !config.SMTP_HOST) return 'blocked_configuration'
-  let socket: Awaited<ReturnType<typeof openSmtp>>['socket']
-  try { socket = (await openSmtp(config.SMTP_HOST, config.SMTP_PORT, config.SMTP_SECURE)).socket }
-  catch { return 'retry' }
   const link = new URL('/tickets', config.FRONTEND_URL)
   link.searchParams.set('ticket', ticketId)
-  try {
-    const response = await smtpTransport(config, socket).sendMail({
-      from: brandedSmtpFrom(config.SMTP_FROM), to, subject: 'پاسخ جدید پشتیبانی پارس سرور',
+  return sendNotificationEmail({
+      to, subject: 'پاسخ جدید پشتیبانی پارس سرور',
       text: `پشتیبانی پارس سرور به تیکت شما پاسخ داد. پاسخ را در پنل بخوانید:\n${link}`,
       messageId: `<ticket-reply-${replyId}@${link.hostname}>`,
-    })
-    return response.accepted.length ? 'accepted' : 'rejected'
-  } catch (error) {
-    const { responseCode = 0, command = '' } = error as { responseCode?: number; command?: string }
-    if (responseCode >= 400 && responseCode < 500) return 'retry'
-    if (responseCode >= 500) return 'rejected'
-    // A dropped DATA acknowledgement could mean SMTP already accepted the email.
-    return /^(CONN|EHLO|HELO|STARTTLS|AUTH|MAIL FROM|RCPT TO)(?: |$)/.test(command) ? 'retry' : 'unknown'
-  } finally { socket?.destroy() }
+  })
 }
 
 export async function dispatchTicketReplyEmails(db: DbClient, send = sendTicketReplyEmail) {

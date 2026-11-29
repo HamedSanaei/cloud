@@ -78,16 +78,38 @@ export async function listServerAddresses(db: DbClient, userId: string) {
 
 export async function activateServer(db: DbOrTx, serverId: string, view?: ProviderServerView) {
   const now = new Date()
-  const update: Record<string, unknown> = { status: 'active', activatedAt: now, lastSyncedAt: now }
-  if (view?.ipv4) update.ipv4 = view.ipv4
-  if (view?.ipv6) update.ipv6 = view.ipv6
-  if (view?.hostname) update.hostname = view.hostname
-  if (view?.trafficUsedGb !== undefined) update.trafficUsedGb = Math.floor(view.trafficUsedGb)
-  if (view?.vcpu !== undefined) update.vcpu = view.vcpu
-  if (view?.memoryMb !== undefined) update.memoryMb = view.memoryMb
-  if (view?.diskGb !== undefined) update.diskGb = view.diskGb
-  if (view?.metadata) update.providerMetadata = view.metadata as never
-  await db.update(servers).set(update).where(eq(servers.id, serverId))
+  await db.update(servers).set({ ...(view ? snapshotFields(view, now) : {}), status: 'active', activatedAt: now }).where(eq(servers.id, serverId))
+  return now
+}
+
+function snapshotFields(view: ProviderServerView, timestamp: Date): Partial<typeof servers.$inferInsert> {
+  const update: Partial<typeof servers.$inferInsert> = { lastSyncedAt: timestamp }
+  if (view.ipv4) update.ipv4 = view.ipv4
+  if (view.ipv6) update.ipv6 = view.ipv6
+  if (view.hostname) update.hostname = view.hostname
+  if (view.trafficUsedGb !== undefined) update.trafficUsedGb = Math.floor(view.trafficUsedGb)
+  if (view.vcpu !== undefined) update.vcpu = view.vcpu
+  if (view.memoryMb !== undefined) update.memoryMb = view.memoryMb
+  if (view.diskGb !== undefined) update.diskGb = view.diskGb
+  if (view.metadata) update.providerMetadata = view.metadata
+  const image = view.metadata?.operatingSystem
+  if (typeof image === 'string' && image) update.operatingSystem = image
+  return update
+}
+
+/** A successful customer GET updates facts only. It must not settle power,
+ * billing state or provider operations on behalf of the worker. */
+export async function saveRetrievedServerSnapshot(db: DbClient, previous: typeof servers.$inferSelect, view: ProviderServerView, timestamp: Date) {
+  if (!['active', 'suspended'].includes(view.state) || !previous.activatedAt) return
+  await db.transaction(async tx => {
+    const [current] = await tx.select().from(servers).where(eq(servers.id, previous.id)).for('update')
+    if (!current || current.terminatedAt || ![null, 'delete_failed'].includes(current.terminationState) ||
+      current.providerServerId !== view.providerServerId || current.ipv4 !== previous.ipv4 ||
+      current.status !== previous.status || (current.lastSyncedAt && current.lastSyncedAt >= timestamp)) return
+    const pending = await tx.query.providerOperations.findFirst({ where: t => and(eq(t.referenceId, current.id), eq(t.referenceType, 'server'),
+      inArray(t.status, ['pending', 'running', 'unknown', 'needs_reconciliation'])), columns: { id: true } })
+    if (!pending) await tx.update(servers).set(snapshotFields(view, timestamp)).where(eq(servers.id, current.id))
+  })
 }
 
 export async function failServer(db: DbClient, serverId: string, error: string) {
@@ -106,15 +128,8 @@ export async function updateServerFromView(db: DbOrTx, serverId: string, view: P
     const ipOperation = await tx.query.providerOperations.findFirst({ where: t => and(eq(t.referenceId, server.id),
       eq(t.kind, 'server_management'), eq(t.action, 'replace_primary_ipv4'), inArray(t.status, ['pending', 'running', 'unknown', 'needs_reconciliation'])) })
     if (ipOperation) return
-    const update: Partial<typeof servers.$inferInsert> = { lastSyncedAt: new Date() }
-    if (view.state === 'active' && view.ipv4) update.ipv4 = view.ipv4
-    if (view.state === 'active' && view.ipv6) update.ipv6 = view.ipv6
-    if (view.hostname) update.hostname = view.hostname
-    if (view.trafficUsedGb !== undefined) update.trafficUsedGb = Math.floor(view.trafficUsedGb)
-    if (view.vcpu !== undefined) update.vcpu = view.vcpu
-    if (view.memoryMb !== undefined) update.memoryMb = view.memoryMb
-    if (view.diskGb !== undefined) update.diskGb = view.diskGb
-    if (view.metadata) update.providerMetadata = view.metadata
+    if (server.providerServerId !== view.providerServerId) return
+    const update = snapshotFields(view, new Date())
     if (view.state === 'suspended' || view.state === 'terminated' || view.state === 'active') update.status = view.state
     let billingBlocked = server.billingPowerBlocked
     if (view.state === 'active' && billingBlocked) {

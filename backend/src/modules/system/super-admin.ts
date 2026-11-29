@@ -4,12 +4,14 @@ import { adminAuthorizations, users } from '../../db/schema.js'
 import type { SessionUser } from '../auth/service.js'
 import { verifyPassword } from '../auth/service.js'
 import { decryptTotpSecret, verifyTotp } from '../auth/totp.js'
-import { isActiveAdmin, isSuperAdmin } from '../../contracts/account-role.js'
+import { accountRoles, isActiveAdmin, isSuperAdmin } from '../../contracts/account-role.js'
+import { normalizeIranMobile } from '../../contracts/iran-mobile.js'
+import { internalEmail } from '../auth/email-address.js'
 import { ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { writeAudit } from '../audit/service.js'
 import { z } from 'zod'
 
-export const roleChangeInput = z.object({ id: z.uuid(), role: z.enum(['admin', 'super_admin']),
+export const roleChangeInput = z.object({ id: z.uuid(), role: z.enum(accountRoles), expectedRole: z.enum(accountRoles).optional(),
   password: z.string().min(1).max(200), totp: z.string().regex(/^\d{6}$/).optional(), confirm: z.literal(true) }).strict()
 
 const activeSuperAdmin = and(eq(users.role, 'super_admin'), eq(users.status, 'active'))
@@ -20,6 +22,21 @@ export const listAdminRoles = (db: DbClient) => db.query.users.findMany({
   columns: { id: true, email: true, role: true }, orderBy: (t, { asc }) => [asc(t.email), asc(t.id)],
 })
 
+const verifiedAccount = (account: Pick<typeof users.$inferSelect, 'email' | 'emailVerifiedAt' | 'mobileVerifiedAt'>) =>
+  !!(account.mobileVerifiedAt || account.emailVerifiedAt && !internalEmail(account.email))
+
+export async function findRoleAccount(db: DbClient, query: string) {
+  const value = query.trim().toLowerCase()
+  const mobile = normalizeIranMobile(value)
+  if (!mobile && !z.email().safeParse(value).success) return null
+  const account = await db.query.users.findFirst({
+    where: t => and(eq(t.status, 'active'), mobile ? and(eq(t.mobile, mobile), sql`${t.mobileVerifiedAt} is not null`)
+      : sql`lower(${t.email}) = ${value}`),
+    columns: { id: true, email: true, mobile: true, emailVerifiedAt: true, mobileVerifiedAt: true, role: true },
+  })
+  return account && verifiedAccount(account) ? { id: account.id, role: account.role, email: internalEmail(account.email) ? account.mobile : account.email } : null
+}
+
 export function changeSuperAdmin(db: DbClient, actor: SessionUser, input: z.infer<typeof roleChangeInput>) {
   return db.transaction(async tx => {
     await lockRoleChanges(tx)
@@ -29,9 +46,10 @@ export function changeSuperAdmin(db: DbClient, actor: SessionUser, input: z.infe
       throw new ForbiddenError('برای تغییر نقش، دسترسی سوپرادمین و رمز فعلی و در صورت فعال بودن، کد دومرحله‌ای معتبر لازم است.')
     }
     const [target] = await tx.select().from(users).where(eq(users.id, input.id)).for('update')
-    if (!target || !isActiveAdmin(target)) throw new ConflictError('فقط نقش مدیر فعال قابل تغییر است.')
+    if (!target || target.status !== 'active' || (!isActiveAdmin(target) && !verifiedAccount(target))) throw new ConflictError('حساب فعال و تأییدشده یافت نشد.')
+    if (input.expectedRole && target.role !== input.expectedRole) throw new ConflictError('نقش حساب تغییر کرده است. دوباره بررسی کنید.')
     if (target.role === input.role) return
-    if (input.role === 'admin' && await tx.$count(users, activeSuperAdmin) <= 1) throw new ConflictError('آخرین سوپرادمین فعال قابل تنزل نیست.')
+    if (target.role === 'super_admin' && input.role !== 'super_admin' && await tx.$count(users, activeSuperAdmin) <= 1) throw new ConflictError('آخرین سوپرادمین فعال قابل تنزل نیست.')
     const now = new Date()
     await tx.update(users).set({ role: input.role, updatedAt: now }).where(eq(users.id, input.id))
     await tx.update(adminAuthorizations).set({ consumedAt: now }).where(and(eq(adminAuthorizations.actorId, target.id), isNull(adminAuthorizations.consumedAt)))

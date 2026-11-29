@@ -54,6 +54,49 @@ describe.skipIf(!dbAvailable)('hourly billing and grandfathered daily boundaries
     return { quote, order: result.order, subscription: subscription!, wallet }
   }
 
+  it('charges from the booked decimal allowance and preserves the provider allowance for legacy purchases', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000
+    vi.setSystemTime(hour + 3000)
+    await setFxRate(ctx.db, '620000', { source: 'market', note: euroMarketSource })
+    const product = (await findOfferByProductAndLocation(ctx.db, 'hetzner', 'VPS02_4', 'FRA-01'))!
+    const raw = 20 * 2 ** 40, allowance = 20e12
+    const old = await buy('monthly', 'traffic-legacy-tier@test.local')
+    await ctx.db.update(providerProducts).set({ raw: { providerIncludedTrafficBytes: raw } }).where(eq(providerProducts.id, product.id))
+    const purchased = await buy('monthly', 'traffic-decimal-tier@test.local')
+    await ctx.db.update(providerProducts).set({ raw: product.raw }).where(eq(providerProducts.id, product.id))
+    await ctx.db.insert(providerProducts).values({ provider: 'hetzner', providerProductId: 'tier-fixture:EUR',
+      providerCurrency: 'EUR', name: 'Fixture traffic tier', locationId: product.locationId, vcpu: 1, memoryMb: 1024, diskGb: 10, lastSyncedAt: new Date(),
+      raw: { trafficTariff: { source: 'hetzner-server-type-location', location: 'FRA-01', currency: 'EUR', grossPerTb: '1' } } })
+    await ctx.db.update(settings).set({ updatedAt: new Date(hour) }).where(eq(settings.key, 'billing.hetzner_traffic_cutover'))
+    for (const [i, entry] of [old, purchased].entries()) await ctx.db.update(servers).set({
+      providerServerId: `fixture:${i + 70}`, activatedAt: new Date(hour + 1),
+    }).where(eq(servers.id, entry.subscription.serverId!))
+    const provider = getProvider('hetzner')
+    const customer: CustomerProvider = {
+      inspect: async id => ({ providerServerId: id, state: 'active', metadata: { serverType: 'tier-fixture', location: 'FRA-01',
+        includedTrafficBytes: raw, outgoingTrafficBytes: allowance + 1 } }),
+      submit: vi.fn(), observe: vi.fn(), actionHistory: vi.fn(), absent: vi.fn(), metrics: vi.fn(), images: vi.fn(), resizeOptions: vi.fn(), console: vi.fn(),
+    }
+    registerProvider({ ...provider, customer })
+    try {
+      const historicalInvoice = await ctx.db.query.invoices.findFirst({ where: t => eq(t.orderId, old.order.id) })
+      await Promise.all([handleRenewalSweep(ctx), handleRenewalSweep(ctx)])
+      const period = (serverId: string) => ctx.db.query.hetznerTrafficPeriods.findFirst({ where: t => eq(t.serverId, serverId) })
+      expect(await period(old.subscription.serverId!)).toMatchObject({ includedBytes: raw, paidBlocks: 0 })
+      expect(await period(purchased.subscription.serverId!)).toMatchObject({ includedBytes: allowance, paidBlocks: 1 })
+      const entries = await ctx.db.query.walletTransactions.findMany({ where: t => eq(t.walletId, purchased.wallet.id) })
+      expect(entries.filter(entry => entry.type === 'traffic_overage')).toHaveLength(1)
+      const latestHistorical = await ctx.db.query.invoices.findFirst({ where: t => eq(t.id, historicalInvoice!.id) })
+      expect(latestHistorical?.snapshot).toEqual(historicalInvoice?.snapshot)
+      expect(purchased.quote.pricingSnapshot).toMatchObject({ trafficAllowance: { includedBytes: allowance, providerIncludedBytes: raw } })
+    } finally {
+      registerProvider(provider)
+      for (const entry of [old, purchased]) await ctx.db.update(servers).set({ terminatedAt: new Date(), status: 'terminated' })
+        .where(eq(servers.id, entry.subscription.serverId!))
+    }
+  })
+
   it('settles incremental Hetzner traffic for both periods and retries low funds without double charging', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000

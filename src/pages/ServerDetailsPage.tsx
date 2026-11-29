@@ -26,6 +26,14 @@ import { actionLabels, getResizeOptions, getServerDetail, getServerMetrics, prev
   type ManagementAction, type PrimaryIpv4Quote, type ResizePreview, type ServerDetail, type ServerOperation } from '../lib/serverManagement'
 
 const missing = 'در دسترس نیست'
+const providerIssueText = {
+  access_denied: 'دسترسی به پروژهٔ ارائه‌دهنده تأیید نشد. با پشتیبانی تماس بگیرید.',
+  not_found: 'ارائه‌دهنده این سرور را در پاسخ پیدا نکرد. وضعیت حذف هنوز تأیید نشده است.',
+  rate_limited: 'ارائه‌دهنده درخواست‌های تازه را موقتاً محدود کرده است.',
+  provider_error: 'سرویس ارائه‌دهنده با خطا پاسخ داد.',
+  timeout: 'زمان پاسخ‌گویی ارائه‌دهنده تمام شد.',
+  network: 'ارتباط با ارائه‌دهنده موقتاً برقرار نشد.',
+}
 const trafficUsage = (bytes: number | null | undefined) => isTrafficByteCount(bytes) ? formatPanelTrafficTb(bytes) : missing
 const amount = (value: number | null) => value === null ? missing : formatToman(value / 10)
 const periodLabels: Record<string, string> = { HOURLY: 'ساعتی', DAILY: 'روزانه', MONTHLY: 'ماهانه' }
@@ -155,7 +163,12 @@ export function ServerDetailsPage() {
       <LifecycleBadge state={server.lifecycle} /><dl className="server-ip-list"><div><dt>IPv4</dt><dd><CopyableIp value={server.facts?.ipv4 ?? server.ip} unavailableReason={addressUnavailable} /></dd></div><div><dt>IPv6</dt><dd><CopyableIp value={server.facts?.ipv6 ?? server.ipv6} unavailableReason={addressUnavailable} /></dd></div></dl>
     </Card>
     <nav className="server-detail-tabs" aria-label="مدیریت سرور">{tabs.map(([value, label]) => <button key={value} aria-current={(value === tab || value === 'console' && ['storage', 'network'].includes(tab)) ? 'page' : undefined} onClick={() => setSearch({ tab: value })}>{label}</button>)}</nav>
-    {!server.providerAvailable && server.lifecycle !== 'terminated' && <p className="server-notice" role="status">اطلاعات زندهٔ ارائه‌دهنده فعلاً قابل دریافت نیست. نتیجهٔ عملیات یا مقدار مصرف حدس زده نمی‌شود.</p>}
+    {!server.providerAvailable && server.lifecycle !== 'terminated' && <div className="server-notice" role="status">
+      {server.providerIssue ? providerIssueText[server.providerIssue] : 'اطلاعات زندهٔ ارائه‌دهنده فعلاً قابل دریافت نیست.'}
+      {server.factsSource === 'snapshot' && server.factsObservedAt ? <>
+        {' آخرین اطلاعات ذخیره‌شده در '}<time dateTime={server.factsObservedAt}>{formatFaDateTime(server.factsObservedAt)}</time>{' نمایش داده می‌شود.'}
+      </> : <p>برای دریافت مشخصات از «بروزرسانی» استفاده کنید.</p>}
+    </div>}
     {detail.error && <QueryError message={detail.error} onRetry={refresh} />}
     {(tab === 'operations' || tab === 'resize' || tab === 'access' || !blockingOperation) && feedback && <p className="server-notice" role="status">{feedback}</p>}
     {tab === 'overview' && <ServerOverview server={server} />}

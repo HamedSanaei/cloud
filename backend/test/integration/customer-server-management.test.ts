@@ -13,7 +13,8 @@ import { creditWallet, ensureDefaultWallet } from '../../src/modules/wallets/ser
 import { syncProviderCatalog, enableAllOffersForSale, findOfferByProductAndLocation } from '../../src/modules/catalog/service.js'
 import { euroMarketSource, setFxRate } from '../../src/modules/pricing/service.js'
 import { handleProvision, handleReconcile, handleRenewalSweep, handleServerAction, handleServerSync } from '../../src/modules/provisioning/handlers.js'
-import { idempotencyKeys, providerOperations, servers, serverSecrets, settings, subscriptions, users, wallets } from '../../src/db/schema.js'
+import { idempotencyKeys, providerOperations, serverActivationEmails, servers, serverSecrets, settings, subscriptions, users, wallets } from '../../src/db/schema.js'
+import { activationEmail, dispatchServerActivationEmails } from '../../src/modules/servers/activation-email.js'
 import { dbAvailable, getTestContext, testLogger, truncateAll } from '../helpers.js'
 import type { ManagementAction } from '../../src/modules/providers/customer.interface.js'
 import { managementDto } from '../../src/modules/servers/management.js'
@@ -34,6 +35,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
   const machines = new Map<number, Json>(), actions = new Map<number, Json>(), calls: Array<{ method: string; path: string; account: string }> = []
   let loseDeleteResponse = false
   let issueInitialPassword = false
+  const readFailures = new Map<number, number | 'timeout'>()
   const primaryIps = new Map<number, Json>()
   let ipSequence = 10000, rejectNextAssignment: number | null = null, loseNextIpCreate: 'before' | 'after' | null = null
   const type = { id: 1, name: 'cx-fixture', architecture: 'x86', storage_type: 'local', cores: 2, memory: 4, disk: 40,
@@ -109,7 +111,12 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     const match = path.match(/^\/servers\/(\d+)(?:\/actions\/([^/]+))?$/), id = Number(match?.[1]), command = match?.[2]
     if (method === 'GET' && command && /^\d+$/.test(command)) return json({ action: actions.get(Number(command)) })
     if (!machines.has(id)) return Response.json({ error: { code: 'not_found' } }, { status: 404 })
-    if (method === 'GET') return json({ server: machines.get(id) })
+    if (method === 'GET') {
+      const failure = readFailures.get(id)
+      if (failure === 'timeout') throw Object.assign(new Error('Fixture timeout'), { name: 'TimeoutError' })
+      if (failure) return Response.json({ error: { code: 'service_error' } }, { status: failure })
+      return json({ server: machines.get(id) })
+    }
     if (['shutdown', 'poweron'].includes(command ?? '') && (machines.get(id)!.public_net as Json).ipFixture === true) {
       machines.get(id)!.status = command === 'shutdown' ? 'off' : 'running'
       return json({ action: receipt(command === 'shutdown' ? 'shutdown_server' : 'start_server', 'server', id) })
@@ -144,6 +151,68 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
   }
   type Purchase = Awaited<ReturnType<typeof buy>>
   async function activate(p: Purchase) { machines.get(p.providerId)!.status = 'running'; await handleServerSync(ctx, { serverId: p.server.id }) }
+
+  it('saves one activation email after readiness, uses verified recipients and retries only a known failure', async () => {
+    issueInitialPassword = true
+    const p = await buy().finally(() => { issueInitialPassword = false })
+    const row = () => ctx.db.query.serverActivationEmails.findFirst({ where: t => eq(t.serverId, p.server.id) })
+    expect(await row()).toBeUndefined()
+    await activate(p)
+    await activate(p)
+    expect(await row()).toMatchObject({ status: 'pending', attempts: 0, details: { hostname: 'fixture-server', username: 'root', access: 'initial_password' } })
+    expect(JSON.stringify(await row())).not.toContain('Fixture-initial-root-password!')
+    const ready = (await ctx.db.query.servers.findFirst({ where: t => eq(t.id, p.server.id) }))!
+    const initial = (await ctx.db.query.serverSecrets.findFirst({ where: t => eq(t.serverId, p.server.id) }))!
+    expect(initial.expiresAt.getTime() - ready.activatedAt!.getTime()).toBe(30 * 60000)
+    const send = vi.fn<NonNullable<Parameters<typeof dispatchServerActivationEmails>[1]>>()
+      .mockResolvedValueOnce('retry').mockResolvedValue('accepted')
+    await dispatchServerActivationEmails(ctx.db, send)
+    expect(await row()).toMatchObject({ status: 'pending', attempts: 1 })
+    await dispatchServerActivationEmails(ctx.db, send)
+    expect(send).toHaveBeenCalledTimes(1)
+    const mail = send.mock.calls[0]![0]
+    expect(mail.to).toBe(p.user.email)
+    expect(mail.text).toContain(`/servers/${p.server.id}?tab=access`)
+    expect(mail.html).toContain('dir="rtl"')
+    expect(JSON.stringify(mail)).not.toMatch(/Fixture-initial-root-password|user_data|fixture-project-secret/)
+    await ctx.db.update(serverActivationEmails).set({ nextAttemptAt: new Date(0) }).where(eq(serverActivationEmails.serverId, p.server.id))
+    await Promise.all([dispatchServerActivationEmails(ctx.db, send), dispatchServerActivationEmails(ctx.db, send)])
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(await row()).toMatchObject({ status: 'accepted', attempts: 2 })
+    expect((await app.inject({ method: 'POST', url: `/api/servers/${p.server.id}/activation-email/retry`, headers: p.headers })).statusCode).toBe(409)
+    const keyMail = activationEmail({ readyAt: ready.activatedAt!.toISOString(), hostname: '<fixture>', access: 'ssh_key' }, p.server.id, 'https://fixture.test')
+    expect(keyMail.text).toContain('با کلید SSH')
+    expect(keyMail.text).not.toContain('رمز اولیه')
+    expect(keyMail.html).toContain('&lt;fixture&gt;')
+  })
+
+  it('uses the saved snapshot on a timeout or 5xx, distinguishes access errors and refreshes it after recovery', async () => {
+    const p = await buy()
+    const request = () => app.inject({ url: `/api/servers/${p.server.id}/management?refresh=1`, headers: p.headers, remoteAddress: p.remoteAddress })
+    readFailures.set(p.providerId, 'timeout')
+    expect((await request()).json().data).toMatchObject({ facts: null, providerIssue: 'timeout', providerAvailable: false })
+    readFailures.delete(p.providerId)
+    await activate(p)
+    const saved = (await ctx.db.query.servers.findFirst({ where: t => eq(t.id, p.server.id) }))!
+    expect(saved).toMatchObject({ vcpu: 2, memoryMb: 4096, diskGb: 40, operatingSystem: 'ubuntu-24.04', ipv4: '192.0.2.10' })
+    for (const [failure, issue, source] of [['timeout', 'timeout', 'snapshot'], [503, 'provider_error', 'snapshot'],
+      [429, 'rate_limited', 'snapshot'], [401, 'access_denied', null], [403, 'access_denied', null], [404, 'not_found', null]] as const) {
+      readFailures.set(p.providerId, failure)
+      const response = (await request()).json().data
+      expect(response).toMatchObject({ providerIssue: issue, factsSource: source, providerAvailable: false, providerState: null })
+      expect(response.accessEligibility.resetPassword).toBe(source ? 'provider_unavailable' : 'provider_access_denied')
+      if (source) expect(response).toMatchObject({ factsObservedAt: saved.lastSyncedAt!.toISOString(),
+        facts: { vcpu: 2, memoryMb: 4096, ipv4: '192.0.2.10', image: 'ubuntu-24.04' } })
+      else expect(response.facts).toBeNull()
+      expect(JSON.stringify(response)).not.toContain('fixture-private-user-data')
+    }
+    readFailures.delete(p.providerId)
+    machines.get(p.providerId)!.primary_disk_size = 50
+    expect((await request()).json().data).toMatchObject({ factsSource: 'live', providerAvailable: true, facts: { diskGb: 50 } })
+    const updated = (await ctx.db.query.servers.findFirst({ where: t => eq(t.id, p.server.id) }))!
+    expect(updated.diskGb).toBe(50)
+    expect(updated.lastSyncedAt!.getTime()).toBeGreaterThan(saved.lastSyncedAt!.getTime())
+  })
   async function requestAction(p: Purchase, command: ManagementAction, key = randomUUID()) {
     const hostname = 'fixture-server'
     const headers = command === 'delete' || command === 'reset_password'

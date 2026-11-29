@@ -1,5 +1,5 @@
 import { isSuperAdmin } from '../../contracts/account-role.js'
-import { changeSuperAdmin, listAdminRoles, roleChangeInput } from './super-admin.js'
+import { changeSuperAdmin, findRoleAccount, listAdminRoles, roleChangeInput } from './super-admin.js'
 import { registerSmsAdmin } from '../notifications/admin.js'
 import { createReadStream } from 'node:fs'
 import type { FastifyPluginAsync } from 'fastify'
@@ -82,6 +82,10 @@ export const registerSystemRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asy
       requirements: ['STORE_SECRET_KEY', 'SYSTEM_BACKUP_KEY', 'SYSTEM_INSTANCE_ID', 'SYSTEM_BACKUP_ENABLED'] } }
   })
   app.get('/admin-roles', async () => ({ data: await listAdminRoles(db) }))
+  app.post('/admin-roles/lookup', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async request => {
+    const { query } = parse(z.object({ query: z.string().trim().min(1).max(254) }).strict(), request.body)
+    return { data: await findRoleAccount(db, query) }
+  })
   app.post('/admin-roles', { config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } }, async request => {
     await changeSuperAdmin(db, requireAdmin(request), parse(roleChangeInput, request.body))
     return { data: { saved: true } }
