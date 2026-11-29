@@ -2,7 +2,7 @@ import { enqueueSms } from '../notifications/sms.js'
 import { smsToman } from '../notifications/sms-events.js'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { DbClient, DbOrTx } from '../../db/index.js'
-import { invoices, walletTransactions, wallets } from '../../db/schema.js'
+import { invoices, orders, servers, subscriptions, walletTransactions, wallets } from '../../db/schema.js'
 import { ConflictError, InsufficientFundsError, NotFoundError } from '../../lib/errors.js'
 import { assertNonNegative, rialToToman } from '../../lib/money.js'
 import { writeAudit } from '../audit/service.js'
@@ -200,10 +200,30 @@ export async function listTransactions(db: DbClient, userId: string, opts: { lim
   // Resolve the existing invoice reference too, so historical renewals gain
   // scheduling context without rewriting immutable ledger metadata.
   const invoiceId = (row: typeof rows[number]) => row.type === 'renewal' && /^renewal:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(row.idempotencyKey ?? '') ? row.idempotencyKey!.slice(8) : null
-  const ids = rows.flatMap(row => invoiceId(row) ? [invoiceId(row)!] : [])
-  const due = ids.length ? await db.select({ id: invoices.id, dueAt: invoices.dueAt }).from(invoices).where(and(eq(invoices.userId, userId), inArray(invoices.id, ids))) : []
-  const schedule = new Map(due.map(invoice => [invoice.id, invoice.dueAt]))
-  return rows.map(row => ({ ...row, scheduledAt: schedule.get(invoiceId(row) ?? '') ?? null }))
+  const ids = rows.map(invoiceId).filter((id): id is string => id !== null)
+  const records = ids.length ? await db.select({ invoiceId: invoices.id, number: invoices.invoiceNumber, dueAt: invoices.dueAt,
+    subscriptionId: invoices.subscriptionId, snapshot: invoices.snapshot, serverName: servers.hostname })
+    .from(invoices).leftJoin(subscriptions, and(eq(subscriptions.id, invoices.subscriptionId), eq(subscriptions.userId, userId)))
+    .leftJoin(servers, and(eq(servers.id, subscriptions.serverId), eq(servers.userId, userId)))
+    .where(and(eq(invoices.userId, userId), inArray(invoices.id, ids))) : []
+  const byInvoice = new Map(records.map(invoice => [invoice.invoiceId, invoice]))
+  const orderIds = rows.flatMap(row => row.referenceType === 'order' && row.referenceId &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(row.referenceId) ? [row.referenceId] : [])
+  const related = orderIds.length ? await db.select({ id: orders.id, service: orders.hostname, number: invoices.invoiceNumber })
+    .from(orders).leftJoin(invoices, and(eq(invoices.orderId, orders.id), eq(invoices.userId, userId), isNull(invoices.subscriptionId)))
+    .where(and(eq(orders.userId, userId), inArray(orders.id, orderIds))) : []
+  const byOrder = new Map(related.map(order => [order.id, order]))
+  const date = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
+  return rows.map(row => {
+    const invoice = byInvoice.get(invoiceId(row) ?? '')
+    const snapshot = invoice?.snapshot as { periodStart?: unknown; periodEnd?: unknown } | null
+    const order = row.referenceType === 'order' ? byOrder.get(row.referenceId ?? '') : undefined
+    return { ...row, serviceName: invoice?.serverName ?? order?.service, invoiceNumber: invoice?.number ?? order?.number,
+      scheduledAt: invoice?.dueAt ?? null, renewal: invoice ? {
+      invoiceId: invoice.invoiceId, invoiceNumber: invoice.number, serverName: invoice.serverName,
+      subscriptionId: invoice.subscriptionId, periodStart: date(snapshot?.periodStart), periodEnd: date(snapshot?.periodEnd),
+    } : undefined }
+  })
 }
 
 export async function getWalletWithLock(db: DbClient, walletId: string) {

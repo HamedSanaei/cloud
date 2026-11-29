@@ -130,6 +130,7 @@ export async function getStorefront(db: DbClient, admin = false, providerFilter?
       )).toISOString(),
       catalogUpdatedAt: catalogTimes.length ? new Date(Math.min(...catalogTimes)).toISOString() : null,
       fxUpdatedAt: fxTimes.length ? new Date(Math.min(...fxTimes.map(({ fx }) => fx.createdAt.getTime()))).toISOString() : null,
+      fxRates: fxTimes.map(({ currency, fx }) => ({ currency, rialPerUnit: fx.rate, recordedAt: fx.createdAt.toISOString() })),
     },
     pricingUnavailable,
     saleProviderIds: [...activeIds],

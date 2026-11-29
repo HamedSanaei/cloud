@@ -1,12 +1,13 @@
 import { enqueueSms } from '../notifications/sms.js'
 import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import type { DbClient } from '../../db/index.js'
-import { servers, tickets, ticketReplies } from '../../db/schema.js'
+import { servers, tickets, ticketReplies, users } from '../../db/schema.js'
 import { ConflictError, NotFoundError } from '../../lib/errors.js'
 import { writeAudit } from '../audit/service.js'
 import { ticketToDto } from '../../lib/dto.js'
 import { publishNotification } from '../notifications/service.js'
 import { containsSearch } from '../../lib/list-search.js'
+import { enqueueTicketReplyEmail } from './email.js'
 
 // Keep the outer ID qualified when Drizzle renders this as a selected expression.
 const hasUnreadReply = sql<boolean>`exists (select 1 from ${ticketReplies} where
@@ -38,9 +39,30 @@ export async function customerTicket(db: DbClient, userId: string, id: string) {
   const ticket = await db.query.tickets.findFirst({ where: t => and(eq(t.id, id), eq(t.userId, userId)) })
   if (!ticket) throw new NotFoundError('تیکت یافت نشد.')
   const rows = await db.query.ticketReplies.findMany({ where: t => eq(t.ticketId, id), orderBy: (t, { asc }) => [asc(t.createdAt), asc(t.id)],
-    columns: { id: true, body: true, createdAt: true, customerReadAt: true } })
-  const replies = rows.map(({ customerReadAt, ...reply }) => ({ ...reply, read: customerReadAt !== null }))
-  return { ...ticketToDto({ ...ticket, unread: replies.some(reply => !reply.read) }), replies }
+    columns: { id: true, body: true, createdAt: true, customerReadAt: true, actorId: true } })
+  const replies = rows.map(({ customerReadAt, actorId, ...reply }) => ({ ...reply, fromCustomer: actorId === ticket.userId,
+    read: actorId === ticket.userId || customerReadAt !== null }))
+  return { ...ticketToDto({ ...ticket, unread: replies.some(reply => !reply.read) }), createdAt: ticket.createdAt.toISOString(), replies }
+}
+
+export async function replyAsCustomer(db: DbClient, userId: string, ticketId: string, input: { requestId: string; body: string }) {
+  return db.transaction(async tx => {
+    const [ticket] = await tx.select().from(tickets).where(and(eq(tickets.id, ticketId), eq(tickets.userId, userId))).for('update')
+    if (!ticket) throw new NotFoundError('تیکت یافت نشد.')
+    const prior = await tx.query.ticketReplies.findFirst({ where: t => eq(t.requestId, input.requestId) })
+    if (prior) {
+      if (prior.ticketId !== ticketId || prior.actorId !== userId || prior.body !== input.body) throw new ConflictError('کلید درخواست قبلاً استفاده شده است.')
+      return { id: prior.id }
+    }
+    if (ticket.status === 'closed') throw new ConflictError('تیکت بسته شده است. برای ادامه تیکت جدید ثبت کنید.')
+    const now = new Date()
+    const [message] = await tx.insert(ticketReplies).values({ ...input, ticketId, actorId: userId, customerReadAt: now })
+      .onConflictDoNothing({ target: ticketReplies.requestId }).returning({ id: ticketReplies.id })
+    if (!message) throw new ConflictError('کلید درخواست قبلاً استفاده شده است.')
+    await tx.update(tickets).set({ status: 'review', updatedAt: now }).where(eq(tickets.id, ticketId))
+    await writeAudit(tx, { actorId: userId, action: 'ticket.customer_replied', targetType: 'ticket', targetId: ticketId })
+    return message
+  })
 }
 
 export async function readTicketReplies(db: DbClient, userId: string, id: string, replyIds: string[]) {
@@ -71,6 +93,7 @@ export async function staffTicketAction(db: DbClient, actorId: string, ticketId:
       const [reply] = await tx.insert(ticketReplies).values({ ticketId, actorId, requestId: input.requestId, body: input.reply }).returning()
       await tx.update(tickets).set({ status: 'answered', updatedAt: new Date() }).where(eq(tickets.id, ticket.id))
       await enqueueSms(tx, 'ticketReplied', ticket.userId, `ticket-reply:${reply!.id}`, { ticketNumber: ticket.id })
+      await enqueueTicketReplyEmail(tx, reply!.id, ticket.userId)
       await writeAudit(tx, { actorId, action: 'ticket.replied', targetType: 'ticket', targetId: ticket.id })
     } else if (input.close && ticket.status !== 'closed') {
       await tx.update(tickets).set({ status: 'closed', updatedAt: new Date() }).where(eq(tickets.id, ticket.id))
@@ -99,5 +122,30 @@ export async function createSupportTicket(db: DbClient, userId: string, input: {
       body: `تیکت «${ticket!.title}» برای پشتیبانی ثبت شد.`, href: `/tickets?ticket=${ticket!.id}`, type: 'info' })
     await enqueueSms(tx, 'ticketCreated', userId, `ticket:${ticket!.id}:created`, { ticketNumber: ticket!.id })
     return ticketToDto(ticket!)
+  })
+}
+
+export async function createStaffTicket(db: DbClient, actorId: string, input: {
+  requestId: string; userId: string; title: string; department: string; body: string
+}) {
+  return db.transaction(async tx => {
+    const [customer] = await tx.select({ id: users.id }).from(users)
+      .where(and(eq(users.id, input.userId), eq(users.role, 'user'), eq(users.status, 'active'))).for('share')
+    if (!customer) throw new NotFoundError('حساب فعال مشتری یافت نشد.')
+    const [ticket] = await tx.insert(tickets).values({ id: input.requestId, userId: customer.id,
+      title: input.title, department: input.department, status: 'answered' }).onConflictDoNothing({ target: tickets.id }).returning()
+    if (!ticket) {
+      const existing = await tx.query.tickets.findFirst({ where: t => eq(t.id, input.requestId) })
+      const first = await tx.query.ticketReplies.findFirst({ where: t => and(eq(t.ticketId, input.requestId), eq(t.requestId, input.requestId)) })
+      if (!existing || existing.userId !== customer.id || existing.title !== input.title || existing.department !== input.department ||
+        first?.actorId !== actorId || first.body !== input.body) throw new ConflictError('کلید درخواست قبلاً استفاده شده است.')
+      return ticketToDto(existing)
+    }
+    await tx.insert(ticketReplies).values({ ticketId: ticket.id, actorId, requestId: input.requestId, body: input.body })
+    await writeAudit(tx, { actorId, action: 'ticket.created_by_staff', targetType: 'ticket', targetId: ticket.id, metadata: { userId: customer.id } })
+    await publishNotification(tx, { userId: customer.id, eventKey: `ticket:${ticket.id}:created`, title: 'پیام جدید پشتیبانی',
+      body: ticket.title, href: `/tickets?ticket=${ticket.id}`, type: 'info' })
+    await enqueueSms(tx, 'ticketCreated', customer.id, `ticket:${ticket.id}:created`, { ticketNumber: ticket.id })
+    return ticketToDto(ticket)
   })
 }

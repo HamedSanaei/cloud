@@ -39,7 +39,7 @@ import { HetznerInventoryPanel } from '../admin/HetznerInventoryPanel'
 import { getIntegrationStatus } from '../lib/platformClient'
 import { useServerFleet } from '../hooks/useServerFleet'
 import { ServerTableRow } from '../components/servers/ServerPrimitives'
-import { serverRowKey } from '../lib/serverLifecycle'
+import { serverLifecycleState, serverRowKey } from '../lib/serverLifecycle'
 import { normalizeSearchText } from '../../backend/src/contracts/search-text'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
@@ -55,12 +55,14 @@ function useInfrastructurePurchase(service: 'ips' | 'trafficPackages' | null) {
   const message = query.loading ? `در حال بررسی امکان خرید ${name}…`
     : query.error ? `بررسی امکان خرید ${name} ناموفق بود؛ تا تأیید وضعیت، خرید در دسترس نیست.`
       : enabled ? '' : capability?.reason || `خرید ${name} فعلاً در دسترس نیست.`
-  return { enabled, message, messageId, loading: query.loading, refetch: query.refetch }
+  return { enabled, message, messageId, loading: query.loading, refetch: query.refetch,
+    planned: !query.error && !query.loading && service === 'ips' && !enabled && query.data?.ips?.purchasePlanned }
 }
 
 function PurchaseAvailability({ purchase }: { purchase: ReturnType<typeof useInfrastructurePurchase> }) {
   if (!purchase.message) return null
   return <div className="info-box infrastructure-purchase-availability"><span id={purchase.messageId} role="status">{purchase.message}</span>
+    {purchase.planned && <small className="infrastructure-planned">به‌زودی</small>}
     {!purchase.loading && <Button variant="secondary" size="sm" onClick={purchase.refetch}>بررسی دوبارهٔ امکان خرید</Button>}
   </div>
 }
@@ -105,9 +107,10 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
       const matchesQuery = !term || [item.name, item.datacenter, item.id, item.platformServerId, item.serverId, item.orderId,
         item.ip, item.ipv6, item.tracking?.reference, item.tracking?.serverId, item.tracking?.orderId, item.tracking?.failure?.reference]
         .some(value => value != null && normalizeSearchText(value).includes(term)) || matchingOrders.has(key)
-      const matchesStatus = status === 'all' || (status === 'failed'
-        ? (item.lifecycle ?? item.tracking?.state) === 'failed'
-        : item.status === status)
+      const lifecycle = serverLifecycleState(item)
+      const matchesStatus = status === 'all' || (status === 'failed' || status === 'terminated'
+        ? lifecycle === status
+        : lifecycle === 'ready' && item.status === status)
       const matchesDatacenter = secondary === 'all' || item.datacenter === secondary
       return matchesQuery && matchesStatus && matchesDatacenter
     }).map(([, item]) => item)
@@ -156,7 +159,7 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
       <FilterPanel query={query} onQueryChange={setQuery} searchRef={searchRef} placeholder={server ? 'جستجو در سرورها...' : 'جستجو در آی‌پی، سرور یا دیتاسنتر...'} onReset={resetFilters}>
         <Select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="وضعیت"><option value="all">همه وضعیت‌ها</option>
           {Object.entries(ipStatusLabels).filter(([value]) => !server || value !== 'reserved').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          {server && <option value="failed">خطای ساخت</option>}
+          {server && <><option value="failed">خطای ساخت</option><option value="terminated">حذف‌شده</option></>}
         </Select>
         <Select value={secondary} onChange={(event) => setSecondary(event.target.value)} aria-label={server ? 'دیتاسنتر' : 'نوع آی‌پی'}>
           <option value="all">{server ? 'همه دیتاسنترها' : 'همه انواع'}</option>

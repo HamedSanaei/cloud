@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { Button, LinkButton } from '../ui/Button'
 import { Card } from '../ui/Card'
+import { CopyableIp } from '../ui/CopyableIp'
 import { Select } from '../ui/FormControls'
 import { useApiQuery } from '../../hooks/useApiQuery'
 import { actionLabels, getServerImages, type ManagementAction, type ServerAccessBlock, type ServerDetail } from '../../lib/serverManagement'
@@ -52,6 +53,22 @@ export function ServerAccess({ server, busy, loading, stale, ask, reveal, rechec
     loading={loading} recheck={recheck} openTab={openTab} />
 
   return <div className="server-detail-columns">
+    {server.provider === 'hetzner' && <Card>
+      <h2>ورود اولیه به سرور</h2>
+      {server.lifecycle === 'terminated' ? <p>سرور حذف شده است.</p> : <>
+        <dl className="server-facts">
+          <div><dt>سیستم‌عامل</dt><dd><bdi>{server.facts?.image || server.os || 'در دسترس نیست'}</bdi></dd></div>
+          <div><dt>نشانی اتصال</dt><dd><CopyableIp value={server.facts?.ipv4 || server.ip} /></dd></div>
+          {server.initialPasswordOperationId && <div><dt>کاربر ورود اولیه</dt><dd><bdi>root</bdi></dd></div>}
+        </dl>
+        {server.initialPasswordOperationId && !stale && !pending ? <>
+          <p>برای نخستین اتصال SSH از نشانی سرور و رمز اولیهٔ زیر استفاده کنید. رمز اولیه در نشست ثبت سفارش، برای زمان محدود و یک‌بار قابل دریافت است.</p>
+          <Button onClick={() => reveal(server.initialPasswordOperationId!)}>دریافت امن رمز اولیه</Button>
+        </> : server.lifecycle === 'provisioning' ? <p>پس از آماده‌شدن سرور، امکان ورود را از همین بخش بررسی کنید.</p>
+          : pending ? <p>ابتدا نتیجهٔ عملیات در حال پیگیری را بررسی کنید.</p>
+            : <p>رمز اولیه در این نشست در دسترس نیست. با اطلاعات ورود فعلی متصل شوید. اگر آن را ندارید، وضعیت بازنشانی رمز را در همین صفحه بررسی کنید یا با پشتیبانی تماس بگیرید.</p>}
+      </>}
+    </Card>}
     <Card>
       <h2>نصب مجدد سیستم‌عامل</h2>
       <RebuildControls serverId={server.id} eligible={!eligibility.rebuild} ask={ask} reasonId={rebuildReason}
@@ -94,6 +111,12 @@ function AccessNotice({ id, block, pending, loading, recheck, openTab }: {
   return <div className="server-notice server-access-notice">
     <p id={id} role="status">{block === 'operation_pending' && pending
       ? `نتیجهٔ عملیات «${actionLabels[pending.action] ?? 'عملیات سرور'}» هنوز مشخص نشده است.` : reasons[block]}</p>
+    {block === 'operation_pending' && pending?.action === 'reset_password' && <>
+      <p>{pending.lastCheckedAt ? <>آخرین بررسی: <time dateTime={pending.lastCheckedAt}>{formatFaDateTime(pending.lastCheckedAt)}</time></>
+        : <>آخرین تغییر وضعیت: <time dateTime={pending.updatedAt}>{formatFaDateTime(pending.updatedAt)}</time></>}</p>
+      <p>شناسهٔ پیگیری <bdi>{pending.id}</bdi></p>
+      <LinkButton size="sm" variant="secondary" to="/tickets">پیگیری از پشتیبانی</LinkButton>
+    </>}
     <div className="server-inline-actions">
       {operations && <Button size="sm" variant="secondary" onClick={() => openTab('operations')}>مشاهدهٔ عملیات</Button>}
       {block === 'rebuild_protected' && <Button size="sm" variant="secondary" onClick={() => openTab('network')}>مشاهدهٔ حفاظت سرور</Button>}

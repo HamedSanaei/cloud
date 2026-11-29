@@ -26,7 +26,8 @@ describe('server list resource availability', () => {
     const server: Server = { ...readyServer, lifecycle: 'failed', status: 'building' }
     const original = structuredClone(server)
     render(row(server))
-    expect(resourcesCell().textContent).toContain(`${server.serverType} · ${server.cpu} · ${server.ram} · ${server.disk}`)
+    expect(within(resourcesCell()).getByText(server.serverType!)).toBeTruthy()
+    expect([...resourcesCell().querySelectorAll('.server-row-resources bdi[dir="ltr"]')].map(node => node.textContent)).toEqual([server.cpu, server.ram, server.disk])
     expect(resourcesCell().textContent).toContain(server.datacenter)
     expect(resourcesCell().textContent).toContain(server.os)
     expect(resourcesCell().textContent).not.toContain('در حال دریافت')
@@ -35,7 +36,8 @@ describe('server list resource availability', () => {
 
   it('shows a recorded plan even when its failed resource allocation is unavailable', () => {
     render(row({ ...empty, lifecycle: 'failed', serverType: 'CX23' }))
-    expect(resourcesCell().textContent).toContain('CX23 · در دسترس نیست')
+    expect(within(resourcesCell()).getByText('CX23')).toBeTruthy()
+    expect(within(resourcesCell()).getByText('در دسترس نیست')).toBeTruthy()
   })
 
   it('preserves partial resource data instead of replacing it with a placeholder', () => {

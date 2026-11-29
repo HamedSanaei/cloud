@@ -1,18 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { ApiError } from '../lib/apiClient'
 import { toAsciiDigits } from '../lib/format'
 import { cancelOperationEmail, startOperationEmail, type EmailChallenge, type EmailProof, type OperationIntent } from '../lib/operationEmail'
-import { Button } from './ui/Button'
+import { Button, LinkButton } from './ui/Button'
 import { Input } from './ui/FormControls'
 import { Modal } from './ui/Modal'
 import { EmailSpamHint } from './EmailSpamHint'
 
 export type ActiveEmailChallenge = EmailChallenge & { expires: number; resendAt: number }
-export function EmailCode({ start, submit, cancel, onToken, initialChallenge, onChallenge, children }: {
+export function EmailCode({ start, submit, cancel, onToken, initialChallenge, onChallenge, children, confirmLabel = 'تأیید کد و ادامه' }: {
   start: (token?: string) => Promise<EmailChallenge>; submit: (proof: EmailProof) => Promise<void>
   cancel: () => void; onToken?: (token: string) => void; initialChallenge?: ActiveEmailChallenge
-  onChallenge?: (challenge: ActiveEmailChallenge) => void; children?: ReactNode
+  onChallenge?: (challenge: ActiveEmailChallenge) => void; children?: ReactNode; confirmLabel?: string
 }) {
   const [challenge, setChallenge] = useState<ActiveEmailChallenge | null>(initialChallenge ?? null)
   const [now, setNow] = useState(Date.now), [code, setCode] = useState(''), [busy, setBusy] = useState(false)
@@ -52,12 +51,12 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
         onChange={event => setCode(toAsciiDigits(event.target.value).replace(/\D/g, ''))} />
     </>}
     {error && <p role="alert">{error}</p>}
-    {needsEmail && <Link to="/profile/update" onClick={cancel}>تأیید ایمیل در پروفایل</Link>}
+    {needsEmail && <div><LinkButton to="/profile/update" onClick={cancel}>تأیید ایمیل در پروفایل</LinkButton></div>}
     <div className="server-inline-actions">
       {challenge && <Button type="button" disabled={busy || code.length !== 6 || now >= challenge.expires}
-        onClick={() => void perform(() => submit({ token: challenge.token, code }))}>تأیید کد و ادامه</Button>}
+        onClick={() => void perform(() => submit({ token: challenge.token, code }))}>{confirmLabel}</Button>}
       <Button type="button" variant={challenge ? 'secondary' : 'primary'} disabled={busy || !!challenge && now < challenge.resendAt}
-        onClick={() => void send()}>{challenge ? 'ارسال دوبارهٔ کد' : 'ارسال کد به ایمیل'}</Button>
+        onClick={() => void send()}>{challenge ? now < challenge.resendAt ? `ارسال دوباره پس از ${Math.ceil((challenge.resendAt - now) / 1000).toLocaleString('fa-IR')} ثانیه` : 'ارسال دوبارهٔ کد' : 'ارسال کد به ایمیل'}</Button>
       <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>انصراف</Button>
     </div>
   </div>
@@ -77,8 +76,12 @@ export function OperationEmail({ intent, children, execute, close, dismissOnBack
     if (closed.current) void cancelOperationEmail(next).catch(() => undefined)
     else token.current = next
   }
-  return <Modal open trapFocus dismissOnBackdrop={dismissOnBackdrop} title="تأیید ایمیلی عملیات سرور" onClose={cancel}>
-    {children}
-    <EmailCode start={() => startOperationEmail(intent)} submit={execute} cancel={cancel} onToken={saveToken} />
+  const creating = intent.action === 'create' || intent.action === 'platform_order'
+  return <Modal open trapFocus dismissOnBackdrop={dismissOnBackdrop} title={creating ? 'تأیید ساخت سرور' : 'تأیید ایمیلی عملیات سرور'} onClose={cancel}>
+    <div className="form-stack">
+      {children}
+      <EmailCode start={() => startOperationEmail(intent)} submit={execute} cancel={cancel} onToken={saveToken}
+        confirmLabel={creating ? 'تأیید کد و ثبت سفارش' : undefined} />
+    </div>
   </Modal>
 }

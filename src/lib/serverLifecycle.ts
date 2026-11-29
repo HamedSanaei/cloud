@@ -5,11 +5,12 @@ export function serverAddressUnavailable(server: { lifecycle?: Server['lifecycle
     ? 'سرور حذف شده؛ آدرس فعال ندارد' : undefined
 }
 export const isProvisioning = (server: Server) => !!server.tracking && ['queued', 'provisioning', 'requires_review', 'outcome_unknown'].includes(server.tracking.state)
+export const serverLifecycleState = (server: Server) => server.lifecycle ?? server.tracking?.state ?? (server.status === 'building' ? 'provisioning' : 'ready')
 export const serverRowKey = (server: Server) => server.tracking ? `${server.tracking.source}:${server.tracking.reference}` : server.id
 export const lifecycleLabels = {
   queued: 'در صف ساخت', provisioning: 'در حال ساخت سرور…', ready: 'آماده / تأییدشده', failed: 'خطای ساخت',
   requires_review: 'نیازمند بررسی', outcome_unknown: 'نتیجه نامشخص', cancelled: 'لغو شده',
-  deletion_requested: 'درخواست حذف ثبت شد', deleting: 'در حال حذف', terminated: 'حذف تأیید شد', delete_failed: 'حذف ناموفق',
+  deletion_requested: 'در حال حذف', deleting: 'در حال حذف', terminated: 'حذف‌شده', delete_failed: 'حذف ناموفق',
 }
 
 /** IndexedDB transactions serialize notification claims across tabs. No secrets. */

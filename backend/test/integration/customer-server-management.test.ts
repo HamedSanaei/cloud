@@ -33,6 +33,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
   let ctx: Awaited<ReturnType<typeof getTestContext>>, app: FastifyInstance, sequence = 100
   const machines = new Map<number, Json>(), actions = new Map<number, Json>(), calls: Array<{ method: string; path: string; account: string }> = []
   let loseDeleteResponse = false
+  let issueInitialPassword = false
   const primaryIps = new Map<number, Json>()
   let ipSequence = 10000, rejectNextAssignment: number | null = null, loseNextIpCreate: 'before' | 'after' | null = null
   const type = { id: 1, name: 'cx-fixture', architecture: 'x86', storage_type: 'local', cores: 2, memory: 4, disk: 40,
@@ -102,7 +103,8 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
       const machine = { id, name: body.name, status: 'initializing', created: new Date().toISOString(), server_type: type, primary_disk_size: 40,
         location: { name: 'hel1' }, image: { id: 11, name: 'ubuntu-24.04' }, outgoing_traffic: 250000000, included_traffic: 20000000000000,
         public_net: { ipv4: { ip: '192.0.2.10' }, ipv6: { ip: '2001:db8::/64' } }, protection: { delete: false, rebuild: false }, user_data: 'fixture-private-user-data' }
-      machines.set(id, machine); return json({ server: machine, action: { id: 9, status: 'running' } })
+      machines.set(id, machine); return json({ server: machine, action: { id: 9, status: 'running' },
+        ...(issueInitialPassword ? { root_password: 'Fixture-initial-root-password!' } : {}) })
     }
     const match = path.match(/^\/servers\/(\d+)(?:\/actions\/([^/]+))?$/), id = Number(match?.[1]), command = match?.[2]
     if (method === 'GET' && command && /^\d+$/.test(command)) return json({ action: actions.get(Number(command)) })
@@ -299,7 +301,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect(ready.json().data).toMatchObject({ id: p.server.id, tracking: { state: 'ready', orderId: p.orderId }, ip: '192.0.2.10', cpu: '2 vCPU' })
     await handleServerSync(ctx, { serverId: p.server.id })
     const completion = (await notices()).filter(item => item.title === 'سرور شما آماده است')
-    expect(completion).toEqual([expect.objectContaining({ read: false, href: `/servers/${p.server.id}` })])
+    expect(completion).toEqual([expect.objectContaining({ read: false, href: `/servers/${p.server.id}?tab=access` })])
     const [notice] = completion
     const other = await registerUser(ctx.db, { email: `notification-${randomUUID()}@fixture.test`, password: 'Fixture-customer-123!' })
     const otherSession = await createSession(ctx.db, other.id, {})
@@ -384,6 +386,24 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect((await ctx.db.query.wallets.findFirst({ where: t => eq(t.id, p.wallet.id) }))!.balanceRial).toBe(before)
     expect(calls.filter(c => c.method === 'DELETE' && c.path === `/servers/${p.providerId}`)).toHaveLength(1)
     expect((await ctx.db.query.invoices.findMany({ where: t => eq(t.orderId, p.orderId) })).filter(invoice => invoice.status === 'paid')).toHaveLength(1)
+  })
+  it('exposes the initial password once, only after activation and only to the purchase session', async () => {
+    issueInitialPassword = true
+    const p = await buy().finally(() => { issueInitialPassword = false })
+    const detail = (headers = p.headers) => app.inject({ url: `/api/servers/${p.server.id}/management`, headers })
+    expect((await detail()).json().data.initialPasswordOperationId).toBeUndefined()
+    await activate(p)
+    const ready = await detail(), operationId = ready.json().data.initialPasswordOperationId
+    expect(operationId).toBeTruthy()
+    expect(ready.body).not.toContain('Fixture-initial-root-password!')
+    expect((await ctx.db.query.serverSecrets.findFirst({ where: t => eq(t.operationId, operationId) }))?.encrypted).not.toContain('Fixture-initial-root-password!')
+    const second = { authorization: `Bearer ${(await createSession(ctx.db, p.user.id, {})).token}` }
+    expect((await detail(second)).json().data.initialPasswordOperationId).toBeUndefined()
+    const claim = (headers = p.headers) => app.inject({ method: 'POST', url: `/api/servers/${p.server.id}/credentials/claim`, headers, payload: { operationId } })
+    expect((await claim(second)).statusCode).toBe(409)
+    expect((await claim()).json().data.password).toBe('Fixture-initial-root-password!')
+    expect((await claim()).statusCode).toBe(409)
+    expect((await detail()).json().data.initialPasswordOperationId).toBeUndefined()
   })
   it('encrypts root output, binds it to the initiating session, and permits only one claim', async () => {
     const p = await buy(); await activate(p)

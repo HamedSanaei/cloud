@@ -43,11 +43,11 @@ describe('dashboard server lifecycle status', () => {
       const status = within(dashboardRow).getAllByRole('cell')[1]
       expect(status.textContent).toBe(within(listRow).getAllByRole('cell')[1].textContent)
       if (server.lifecycle === 'terminated') {
-        expect(status.textContent).toBe('حذف تأیید شد')
+        expect(status.textContent).toBe('حذف‌شده')
         expect(within(status).queryByText('خاموش')).toBeNull()
       } else {
         expect(within(status).getByText('خاموش')).toBeTruthy()
-        expect(within(status).queryByText('حذف تأیید شد')).toBeNull()
+        expect(within(status).queryByText('حذف‌شده')).toBeNull()
       }
     }
     expect(dashboard.queryByText('inactive')).toBeNull()
@@ -82,6 +82,6 @@ describe('dashboard server lifecycle status', () => {
     const { dashboard } = await open()
     expect(dashboard.getByText(label)).toBeTruthy()
     expect(dashboard.queryByText(status)).toBeNull()
-    expect(dashboard.queryByText('حذف تأیید شد')).toBeNull()
+    expect(dashboard.queryByText('حذف‌شده')).toBeNull()
   })
 })

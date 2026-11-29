@@ -4,9 +4,10 @@ import type { FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { buildApp } from '../../src/app.js'
 import * as config from '../../src/config.js'
-import { chargeRequests, orders, servers, users, walletTransactions } from '../../src/db/schema.js'
+import { chargeRequests, orders, servers, ticketReplyEmails, users, walletTransactions } from '../../src/db/schema.js'
 import { createSession, registerUser } from '../../src/modules/auth/service.js'
 import { ensureDefaultWallet } from '../../src/modules/wallets/service.js'
+import { dispatchTicketReplyEmails } from '../../src/modules/tickets/email.js'
 import { dbAvailable, getTestContext, testLogger, truncateAll } from '../helpers.js'
 
 const merchant = '11111111-1111-4111-8111-111111111111' // Synthetic, never sent to a real gateway.
@@ -166,6 +167,51 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
     const [order] = await ctx.db.insert(orders).values({ ...details, orderNumber: randomUUID(), totalRial: 1000 }).returning()
     return (await ctx.db.insert(servers).values({ ...details, orderId: order!.id, status: 'active', vcpu: 2, memoryMb: 2048, diskGb: 20, ipv4: '192.0.2.10' }).returning())[0]!
   }
+  it('keeps staff and customer messages in one authorized thread and queues the two channels once', async () => {
+    const owner = await account(), stranger = await account(), admin = await account(true)
+    await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, owner.user.id))
+    const post = (url: string, actor: typeof owner, payload: object) => app.inject({ method: 'POST', url, headers: actor.headers, payload })
+    const create = { requestId: randomUUID(), userId: owner.user.id, title: 'پیگیری سرویس', body: 'پیام نخست پشتیبانی', department: 'technical' }
+    expect((await post('/api/admin/console/tickets', stranger, create)).statusCode).toBe(403)
+    expect((await post('/api/admin/console/tickets', admin, create)).json().data.id).toBe(create.requestId)
+    expect((await post('/api/admin/console/tickets', admin, create)).json().data.id).toBe(create.requestId)
+    const customerPath = `/api/tickets/${create.requestId}`, adminPath = `/api/admin/console/tickets/${create.requestId}`
+    const message = { requestId: randomUUID(), body: 'پیام تکمیلی مشتری' }
+    expect((await post(customerPath + '/replies', stranger, message)).statusCode).toBe(404)
+    const result = await post(customerPath + '/replies', owner, message)
+    expect(result.statusCode).toBe(200)
+    expect((await post(customerPath + '/replies', owner, message)).json()).toEqual(result.json())
+    const open = await app.inject({ url: adminPath, headers: admin.headers })
+    expect(open.json().data).toMatchObject({ status: 'review', replies: [
+      { body: create.body, sender: admin.user.email, fromCustomer: false },
+      { body: message.body, sender: owner.user.email, fromCustomer: true },
+    ] })
+    expect((await app.inject({ url: adminPath, headers: owner.headers })).statusCode).toBe(403)
+    const reply = { requestId: randomUUID(), reply: 'نتیجه بررسی پشتیبانی' }
+    expect((await post(adminPath + '/action', admin, reply)).json().data.status).toBe('answered')
+    expect((await post(adminPath + '/action', admin, reply)).json().data.status).toBe('answered')
+    const conversation = (await app.inject({ url: customerPath, headers: owner.headers })).json().data
+    expect(conversation.replies).toMatchObject([
+      { body: create.body, fromCustomer: false, read: false },
+      { body: message.body, fromCustomer: true, read: true },
+      { body: reply.reply, fromCustomer: false, read: false },
+    ])
+    const replyId = conversation.replies[2].id
+    expect(await ctx.db.query.smsOutbox.findMany({ where: t => eq(t.eventId, `ticket-reply:${replyId}`) })).toHaveLength(1)
+    const deliver = vi.fn<() => Promise<'retry' | 'accepted'>>().mockResolvedValueOnce('retry').mockResolvedValue('accepted')
+    await dispatchTicketReplyEmails(ctx.db, deliver)
+    await dispatchTicketReplyEmails(ctx.db, deliver)
+    expect(deliver).toHaveBeenCalledTimes(1)
+    await ctx.db.update(ticketReplyEmails).set({ nextAttemptAt: new Date(0) }).where(eq(ticketReplyEmails.replyId, replyId))
+    await dispatchTicketReplyEmails(ctx.db, deliver)
+    await dispatchTicketReplyEmails(ctx.db, deliver)
+    expect(deliver).toHaveBeenCalledTimes(2)
+    expect(await ctx.db.query.ticketReplyEmails.findFirst({ where: t => eq(t.replyId, replyId) })).toMatchObject({ status: 'accepted', attempts: 2 })
+    expect((await post(adminPath + '/action', admin, { requestId: randomUUID(), close: true })).json().data.status).toBe('closed')
+    expect((await post(customerPath + '/replies', owner, { ...message, requestId: randomUUID() })).statusCode).toBe(409)
+    expect((await app.inject({ url: adminPath, headers: admin.headers })).json().data.replies).toHaveLength(3)
+  })
+
   it('lists only owned servers, accepts general tickets, rejects foreign references and exposes the saved relation to owner/admin', async () => {
     const a = await account(), b = await account(), admin = await account(true), server = await serverFor(a)
     const list = await app.inject({ url: '/api/tickets/servers', headers: a.headers })

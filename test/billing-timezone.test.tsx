@@ -37,17 +37,25 @@ describe('configured billing dates', () => {
     expect(formatFaDateTime(posted, 'UTC')).toContain('۲۳:۲۶')
     expect(formatFaDateTime(posted, 'UTC')).toContain('به وقت UTC')
   })
-  it.each([['wallet', () => <WalletPage />, 'پرداخت خودکار تمدید INV-1'], ['invoices', () => <InvoicesPage />, 'INV-1']] as const)('formats historical %s rows and separates due time from posting', async (_name, page, text) => {
+  it.each([['wallet', () => <WalletPage />, 'پرداخت خودکار تمدید INV-1'], ['invoices', () => <InvoicesPage />, 'INV-1']] as const)('formats historical %s rows and separates due time from posting', async (name, page, text) => {
     localStorage.setItem('cloud-timezone', 'UTC')
     open(page())
     const row = (await screen.findByText(text)).closest('tr')!
-    expect(within(row).getAllByText(/۰۲:۵۶.*به وقت ایران/).length).toBeGreaterThan(0)
-    expect(within(row).getByText(/۰۲:۵۵.*به وقت ایران/)).toBeTruthy()
+    const wallet = name === 'wallet'
+    if (wallet) {
+      expect(screen.getByRole('columnheader', { name: 'زمان تراکنش (به وقت ایران)' })).toBeTruthy()
+      expect(within(row).getByText(/۰۲:۵۶/).textContent).not.toContain('به وقت ایران')
+      expect(within(row).getByText(/۰۲:۵۵/).closest('details')?.open).toBe(false)
+    } else {
+      expect(within(row).getAllByText(/۰۲:۵۶.*به وقت ایران/).length).toBeGreaterThan(0)
+      expect(within(row).getByText(/۰۲:۵۵.*به وقت ایران/)).toBeTruthy()
+    }
     expect(row.textContent).toContain('سررسید:')
     expect(row.textContent).not.toContain(posted)
   })
   it('renders another account timezone in the wallet', async () => {
     account.timezone = 'UTC'; open(<WalletPage />)
-    expect(await screen.findByText(/۲۳:۲۶.*به وقت UTC/)).toBeTruthy()
+    expect(await screen.findByText(/۲۳:۲۶/)).toBeTruthy()
+    expect(screen.getByRole('columnheader', { name: 'زمان تراکنش (به وقت UTC)' })).toBeTruthy()
   })
 })

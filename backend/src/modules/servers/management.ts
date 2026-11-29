@@ -64,6 +64,8 @@ export function managementDto(op: Operation) {
   return { id: op.id, action: op.action, status: op.status === 'succeeded' ? 'confirmed' : op.status === 'failed' ? 'failed'
     : unknown ? 'outcome_unknown' : op.status === 'pending' ? 'queued' : meta?.accepted || (ipChange && meta?.actionId) ? 'provider_accepted' : 'dispatching',
     actionId: meta?.actionId || null, createdAt: op.createdAt.toISOString(), updatedAt: op.updatedAt.toISOString(),
+    ...(op.action === 'reset_password' && typeof (op.responseMetadata as { lastCheckedAt?: unknown } | null)?.lastCheckedAt === 'string'
+      ? { lastCheckedAt: (op.responseMetadata as { lastCheckedAt: string }).lastCheckedAt } : {}),
     completedAt: op.completedAt?.toISOString() ?? null, needsOperator: isOrphanedPowerOperation(op) || (ipChange && unknown),
     ...(op.action === 'resize' && op.status === 'succeeded' && meta?.resize ? { resize: meta.resize } : {}),
     message: op.status === 'failed' ? 'عملیات انجام نشد؛ حفاظت، وضعیت سرور یا دسترسی پروژه را بررسی کنید.' : isOrphanedPowerOperation(op)

@@ -59,15 +59,15 @@ describe('wallet transaction columns', () => {
       : url.endsWith('/wallets') ? [{ id: 'wallet', name: 'کیف پول', balance: 0 }, { id: 'other', name: 'کیف دوم', balance: 0 }]
         : url.endsWith('/wallets/summary') ? { totalBalance: 0 } : { enabled: false } })))
     render(<MemoryRouter initialEntries={['/wallet']}><ToastProvider><WalletPage /></ToastProvider></MemoryRouter>)
-    await screen.findByRole('columnheader', { name: 'واریز (+)' })
+    await screen.findByRole('columnheader', { name: 'مبلغ تراکنش' })
     const row = (name: string) => within(screen.getByText(name).closest('tr')!)
-    const amounts = (name: string) => row(name).getAllByRole('cell').slice(2, 4).map(cell => cell.textContent)
-    expect(amounts('تعویض سرور آزمایشی')).toEqual(['—', '۱۵۰,۰۰۰ تومان'])
+    const amount = (name: string) => row(name).getAllByRole('cell')[1]?.textContent
+    expect(amount('تعویض سرور آزمایشی')).toBe('برداشت ۱۵۰,۰۰۰ تومان')
     expect(row('تعویض سرور آزمایشی').getByRole('link').getAttribute('href')).toBe('/servers/server-id')
-    expect(amounts('جبران هزینه')).toEqual(['۱۵۰,۰۰۰ تومان', '—'])
-    expect(amounts('مصرف مازاد آزمایشی')).toEqual(['—', '۵۰ تومان'])
+    expect(amount('جبران هزینه')).toBe('واریز ۱۵۰,۰۰۰ تومان')
+    expect(amount('مصرف مازاد آزمایشی')).toBe('برداشت ۵۰ تومان')
     expect(row('مصرف مازاد آزمایشی').getByText('ترافیک مازاد')).toBeTruthy()
-    expect(amounts('پرداخت آزمایشی')).toEqual(['—', '—'])
+    expect(amount('پرداخت آزمایشی')).toBe('—')
     expect(row('پرداخت آزمایشی').getByText('ناموفق')).toBeTruthy()
     expect(screen.queryByRole('combobox', { name: 'کیف پول' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'ایجاد کیف پول' })).toBeNull()
@@ -97,7 +97,7 @@ describe('wallet transaction columns', () => {
     expect(screen.getByRole('button', { name: '۲۴ ساعت اخیر' }).getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'صفحهٔ بعد' }))
     expect(screen.getByText('ledger-50')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'دانلود' }))
+    fireEvent.click(screen.getByRole('button', { name: 'دانلود تراکنش‌های این بازه' }))
     const [blob] = (objectUrl.mock.calls as unknown as [Blob][])[0]
     const csv = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
@@ -107,6 +107,33 @@ describe('wallet transaction columns', () => {
     })
     expect(csv.split('\r\n')).toHaveLength(169)
     expect(csv).toContain('ledger-167')
+  })
+  it('uses the chosen calendar range and searches by the historical invoice number', async () => {
+    const entries = [
+      entry({ id: 'one', date: '2026-11-18T23:59:59Z', description: 'پرداخت تمدید', type: 'renewal',
+        renewal: { invoiceId: 'fixture', invoiceNumber: 'INV-42', serverName: 'Berlin', subscriptionId: null, periodStart: null, periodEnd: null } }),
+      entry({ id: 'two', date: '2026-11-19T00:00:00Z', description: 'پرداخت دیگر', invoiceNumber: 'INV-42' }),
+      entry({ id: 'three', date: '2026-11-18T12:00:00Z', description: 'خرید دیگر', invoiceNumber: 'INV-43' }),
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const url = new URL(path, 'https://fixture.test')
+      if (!url.pathname.endsWith('/transactions')) return Response.json({ data: { totalBalance: 0, wallets: 1, defaultWallet: 'اصلی' } })
+      return Response.json({ data: entries.filter(item => Date.parse(item.date) >= Date.parse(url.searchParams.get('since')!) &&
+        Date.parse(item.date) < Date.parse(url.searchParams.get('until')!)) })
+    }))
+    render(<MemoryRouter><ToastProvider><WalletPage /></ToastProvider></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: 'بازهٔ دلخواه' }))
+    fireEvent.change(screen.getByLabelText('تاریخ شروع (میلادی)'), { target: { value: '2026-11-18' } })
+    fireEvent.change(screen.getByLabelText('تاریخ پایان (میلادی)'), { target: { value: '2026-11-18' } })
+    expect(await screen.findByText('خرید دیگر')).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox', { name: 'جست‌وجوی نام سرویس یا شمارهٔ فاکتور' }), { target: { value: 'inv-۴۲' } })
+    expect(screen.getByText('تمدید خودکار سرور Berlin')).toBeTruthy()
+    expect(screen.queryByText('خرید دیگر')).toBeNull()
+    expect(screen.queryByText('پرداخت دیگر')).toBeNull()
+    expect(screen.getByRole('link', { name: /INV-42/ }).getAttribute('href')).toBe('/invoices?invoice=fixture')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'دانلود نتایج جست‌وجو' }).disabled).toBe(false)
+    expect(screen.queryByRole('columnheader', { name: 'کیف پول' })).toBeNull()
+    expect(screen.getByText('کیف پول: اصلی')).toBeTruthy()
   })
   it('validates Latin, Persian and Arabic top-up amounts with the same field error', async () => {
     const attempts: number[] = []

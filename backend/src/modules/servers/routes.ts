@@ -115,6 +115,7 @@ export const registerServerRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asy
       expectedCoverageDays: input.expectedCoverageDays,
       retailOnly: true,
       authorize,
+      provisioningSessionId: user.sessionId,
     })
 
     if (result.order.status === 'paid') {

@@ -170,6 +170,7 @@ export function createHetznerProvider(config: HetznerConfig, options: HetznerPro
         return {
           providerOrderId: view.providerServerId, providerServerId: view.providerServerId,
           state: view.state === 'active' ? 'active' : 'pending',
+          ...(typeof data.root_password === 'string' && data.root_password ? { initialPassword: data.root_password } : {}),
           metadata: { operationLabel: label },
         }
       }

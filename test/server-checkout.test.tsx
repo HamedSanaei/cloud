@@ -85,7 +85,8 @@ describe('Issue #3 server checkout', () => {
     await user.click(screen.getByRole('button', { name: 'مرحله بعد' }))
     expect(screen.queryByRole('button', { name: /روزانه/ })).toBeNull()
     await user.click(screen.getByRole('button', { name: /ساعتی.*پرداخت/ }))
-    expect(screen.getByText(/در پرداخت ساعتی، هزینه هر ساعت با نرخ معتبر دلار/)).toBeTruthy()
+    expect(screen.getByText(/سرور ساعتی را می‌توانید کمتر از یک روز نگه دارید/)).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'مقایسهٔ قیمت پلن‌ها' })).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'مرحله بعد' }))
     const card = screen.getByRole('button', { name: /Cheap/ })
     expect(card.textContent).toContain('قیمت ساعتی:')
@@ -142,7 +143,7 @@ describe('Issue #3 server checkout', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     await user.click(screen.getByRole('button', { name: 'ارسال کد به ایمیل' }))
     await user.type(await screen.findByRole('textbox', { name: 'کد تأیید ایمیل' }), '123456')
-    await user.click(screen.getByRole('button', { name: 'تأیید کد و ادامه' }))
+    await user.click(screen.getByRole('button', { name: 'تأیید کد و ثبت سفارش' }))
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(readCheckoutDraft('checkout-user')).toMatchObject({ submitted: true, step: 5, purchaseKey: posts[0]!.key })
     page.unmount()
@@ -159,8 +160,8 @@ describe('Issue #3 server checkout', () => {
     const stamp = '2026-11-18T00:00:00Z'
     render(<HetznerTraffic includedBytes={20 * 2 ** 40} overage={{ perTbRial: 100000, includedBytes: null,
       source: 'hetzner-server-type-location', observedAt: stamp, fxAt: stamp, ruleVersion: stamp }} />)
-    expect(screen.getByText('۲۱٫۹۹۰۲۳۲۵۵۵۵۲ TB')).toBeTruthy()
-    expect(screen.getByText('/ TB')).toBeTruthy()
+    expect(screen.getByText('ترافیک ماهانهٔ پلن: ۲۱٫۹۹ ترابایت')).toBeTruthy()
+    expect(screen.getByText(/ترافیک مازاد:.*تومان به‌ازای هر ترابایت/)).toBeTruthy()
   })
 
   it('keeps checkout blocked during missing FX and retries successfully in the same session', async () => {
@@ -211,11 +212,11 @@ describe('Issue #3 server checkout', () => {
     balance = 72000
     open()
     const user = await configure()
-    expect(screen.getByText(/حداقل اعتبار این سرور برای ۳ روز: ۷۲,۰۰۰ تومان/)).toBeTruthy()
+    expect(screen.getByText('حداقل اعتبار برای ۳ روز').nextElementSibling?.textContent).toBe('۷۲,۰۰۰ تومان')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'مرحله بعد' }).disabled).toBe(false)
     availableCatalog = { ...catalog, minimumCoverageDays: 7 }
     await act(async () => { fireEvent.focus(window) })
-    expect(await screen.findByText(/حداقل اعتبار این سرور برای ۷ روز: ۱۶۸,۰۰۰ تومان/)).toBeTruthy()
+    expect((await screen.findByText('حداقل اعتبار برای ۷ روز')).nextElementSibling?.textContent).toBe('۱۶۸,۰۰۰ تومان')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'مرحله بعد' }).disabled).toBe(true)
     await user.click(screen.getByRole('link', { name: 'افزایش موجودی کیف پول' }))
     expect(readCheckoutDraft('checkout-user')).toMatchObject({ offerId: 'Cheap', os: 'ubuntu', step: 4 })
@@ -267,7 +268,7 @@ describe('Issue #3 server checkout', () => {
     }
     saveCheckoutDraft('checkout-user', { step: 4, providerId: 'hetzner', location: 'nbg1', billingPeriod: 'monthly', offerId: 'Cheap', os: 'ubuntu', name: '', purchaseKey: 'monthly-checkout' })
     open()
-    expect(await screen.findByText(/پیش‌پرداخت دورهٔ ماهانه:/)).toBeTruthy()
+    expect(await screen.findByText('پیش‌پرداخت دورهٔ ماهانه')).toBeTruthy()
     expect(await screen.findByText(/پیش‌پرداخت دورهٔ ماهانه لازم است/)).toBeTruthy()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'مرحله بعد' }).disabled).toBe(true)
     balance = 25000

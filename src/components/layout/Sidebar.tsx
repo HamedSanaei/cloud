@@ -7,6 +7,7 @@ import { useToast } from '../ui/Toast'
 import { useAuth } from '../../auth/AuthContext'
 import { useApiQuery } from '../../hooks/useApiQuery'
 import { getIntegrationStatus } from '../../lib/platformClient'
+import { getInfrastructureCapabilities } from '../../lib/endpoints'
 import { BRAND_NAME, BrandMark } from '../Brand'
 import { LogoutButton } from '../ui/LogoutButton'
 
@@ -15,6 +16,12 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const navigate = useNavigate()
   const { logout: endSession, user } = useAuth()
   const integration = useApiQuery(getIntegrationStatus)
+  const capabilities = useApiQuery(getInfrastructureCapabilities)
+  const { trafficPackages, domains } = capabilities.data ?? {}
+  const planned: Record<string, boolean | undefined> = {
+    '/traffic-packages': trafficPackages && !trafficPackages.enabled && trafficPackages.planned,
+    '/domains': domains && !domains.enabled && domains.planned,
+  }
   const closeButton = useRef<HTMLButtonElement>(null)
   const focusClose = useCallback(() => closeButton.current?.focus({ preventScroll: true }), [])
   useEffect(() => {
@@ -69,6 +76,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 >
                   <Icon size={19} strokeWidth={1.8} />
                   <span>{label}</span>
+                  {planned[path] && <small className="infrastructure-planned">به‌زودی</small>}
                 </NavLink>
               ))}
             </div>

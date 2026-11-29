@@ -20,7 +20,7 @@ import { useToast } from '../components/ui/Toast'
 import { ApiError, isApiConfigured } from '../lib/apiClient'
 import { formatTrafficTb } from '../../backend/src/contracts/home-tariffs'
 import { isCreationCoverageDays, minimumCreationPeriods } from '../../backend/src/contracts/creation-funding'
-import { HetznerTraffic } from '../components/servers/HetznerTraffic'
+import { formatPanelTrafficTb, HetznerTraffic } from '../components/servers/HetznerTraffic'
 import { checkDomainAvailability, createServer, findCheckoutOrder, getOfferImages, getStorefrontCatalog, listWallets, registerDomain, serverCreateIntent } from '../lib/endpoints'
 import { OperationEmail } from '../components/EmailConfirmation'
 import type { EmailProof } from '../lib/operationEmail'
@@ -262,8 +262,13 @@ export function CreateServerPage() {
   return (
     <div className="page-stack wizard-page server-storefront" dir="rtl">
       {emailOrder && <OperationEmail intent={serverCreateIntent(emailOrder)} execute={submitOrder} close={() => setEmailOrder(null)} dismissOnBackdrop={false}>
-        <p>ساخت سرور <bdi>{emailOrder.name || offer?.name}</bdi> · {locationLabel} · {periodLabels[emailOrder.billingPeriod]} · {priceLabel(emailOrder.expectedTotalRial)}</p>
-        <p>{offer?.name} · <bdi>{selectedOs?.label || emailOrder.os}</bdi></p>
+        <div className="review-list">
+          <ReviewRow label="نام سرور" value={emailOrder.name || offer?.name || '—'} />
+          <ReviewRow label="پلن" value={offer?.name || '—'} />
+          <ReviewRow label="موقعیت" value={locationLabel} />
+          <ReviewRow label="سیستم‌عامل" value={selectedOs?.label || emailOrder.os} />
+          <ReviewRow label="مبلغ سفارش" value={`${priceLabel(emailOrder.expectedTotalRial)} · ${periodLabels[emailOrder.billingPeriod]}`} />
+        </div>
       </OperationEmail>}
       {linkUnavailable && <p className="info-box" role="status">پلن لینک‌شده دیگر برای این دوره در دسترس نیست. از فهرست فعلی انتخاب کنید.</p>}
       {selectionUnavailable && <p className="info-box" role="status">دیتاسنتر انتخاب‌شده دیگر برای سفارش در دسترس نیست. دیتاسنتر دیگری انتخاب کنید.</p>}
@@ -311,7 +316,20 @@ export function CreateServerPage() {
                 </button>
               ))}</div>
               {billingPeriod && <p className="info-box billing-period-explanation">{periodExplanation[billingPeriod]}</p>}
-              {billingPeriod && <div className="storefront-grid">{locationOffers.map(item => <div key={item.id} className="info-box"><strong>{item.name}</strong><DualPrices prices={item.prices} selected={billingPeriod} /></div>)}</div>}
+              {billingPeriod && <div role="table" aria-label="مقایسهٔ قیمت پلن‌ها" className="storefront-price-table">
+                <div role="row" className="storefront-price-head"><strong role="columnheader">پلن</strong><strong role="columnheader">قیمت ساعتی</strong><strong role="columnheader">قیمت ماهانه</strong></div>
+                {locationOffers.map(item => <div key={item.id} role="row" className="storefront-price-row info-box">
+                  <strong role="rowheader"><bdi>{item.name}</bdi></strong>
+                  {periodOrder.map(period => {
+                    const quote = item.prices.find(item => item.period === period)
+                    return <span role="cell" key={period} className={billingPeriod === period ? 'storefront-price-selected' : undefined}>
+                      <small className="storefront-mobile-price-label">{periodLabels[period]}</small>
+                      {quote ? priceLabel(quote.totalRial) : 'در دسترس نیست'}
+                      {billingPeriod === period && <small>دورهٔ انتخابی</small>}
+                    </span>
+                  })}
+                </div>)}
+              </div>}
               {!periods.length ? <div className="storefront-state"><p>برای این موقعیت، دوره پرداخت قابل سفارشی موجود نیست.</p><Button variant="secondary" onClick={reloadCatalog}>دریافت دوباره کاتالوگ</Button></div> : null}
             </div> : null}
             {step === 2 ? <div className="storefront-stack">
@@ -321,7 +339,7 @@ export function CreateServerPage() {
                   <Cpu size={26} /><strong dir="auto">{item.name}</strong><span>{item.category === 'cloud' ? 'سرور ابری' : item.category === 'vps' ? 'سرور مجازی' : item.category}</span>
                   <span>{formatFaNumber(item.vcpu)} هسته · {formatFaNumber(item.memoryMb / 1024)} گیگابایت حافظه</span>
                   <span><Database size={14} />{formatFaNumber(item.diskGb)} گیگابایت دیسک</span>
-                  {item.provider === 'hetzner' ? <span>ترافیک ماهانهٔ مشمول: <bdi>{formatTrafficTb(item.includedTrafficBytes ?? item.trafficOverage?.includedBytes)}</bdi></span>
+                  {item.provider === 'hetzner' ? <span>ترافیک ماهانهٔ پلن: {formatPanelTrafficTb(item.includedTrafficBytes ?? item.trafficOverage?.includedBytes)}</span>
                     : item.includedTrafficBytes != null ? <span><bdi>{formatTrafficTb(item.includedTrafficBytes)}</bdi> ترافیک</span>
                       : item.includedTrafficBytes === undefined && item.trafficGb != null ? <span><bdi>{formatTrafficTb(item.trafficGb * 1_000_000_000)}</bdi> ترافیک</span> : null}
                   <DualPrices prices={item.prices} selected={billingPeriod} />
@@ -342,17 +360,21 @@ export function CreateServerPage() {
               {wallets.loading ? <div className="storefront-state" role="status">در حال دریافت کیف پول…</div> : wallet && !wallets.error
                 ? <ReviewRow label="موجودی کیف پول" value={`${formatFaNumber(wallet.balance)} تومان`} />
                 : <div className="storefront-state" role="alert"><p>{wallets.error || 'کیف پول در دسترس نیست.'}</p><Button variant="secondary" onClick={wallets.refetch}>تلاش دوباره</Button></div>}
-              <div className="info-box"><WalletCards size={20} /><span>{price && requiredBalanceRial !== null ? monthly
-                ? `پیش‌پرداخت دورهٔ ماهانه: ${priceLabel(requiredBalanceRial)}.`
-                : shared ? `مبلغ دورهٔ ساعتی در سرویس مشترک: ${priceLabel(price.totalRial)}.`
-                  : `مبلغ ${priceLabel(price.totalRial)} برای دورهٔ ساعتی پرداخت می‌شود. حداقل اعتبار این سرور برای ${coverageLabel}: ${priceLabel(requiredBalanceRial)}. تعهد سرورهای دیگر هنگام ثبت سفارش بررسی می‌شود؛ اعتبار اضافه برداشت نمی‌شود.`
-                : 'حداقل موجودی فعلاً مشخص نیست. برای ادامه کاتالوگ را به‌روزرسانی کنید.'}</span>
+              <div className="info-box"><WalletCards size={20} />{price && billingPeriod && requiredBalanceRial !== null ?
+                <div className="review-list">
+                  <ReviewRow label="مبلغ خودِ دوره" value={`${priceLabel(price.totalRial)} · ${periodLabels[billingPeriod]}`} />
+                  <ReviewRow label={fundingLabel} value={priceLabel(requiredBalanceRial)} />
+                  {!shared && !monthly && <p>حداقل اعتبار، شرط ساخت است. هنگام ثبت سفارش، تعهد سرورهای فعال دیگر هم بررسی می‌شود.</p>}
+                </div> : <span>حداقل موجودی فعلاً مشخص نیست. برای ادامه کاتالوگ را به‌روزرسانی کنید.</span>}
                 {price && requiredBalanceRial === null && <Button variant="secondary" onClick={refreshCatalog}>بررسی دوبارهٔ کاتالوگ</Button>}</div>
+              {billingPeriod && <p className="info-box billing-period-explanation">{periodExplanation[billingPeriod]}</p>}
             </div> : null}
             {step === 5 ? <div className="review-grid">
               {billingPeriod && <p className="info-box billing-period-explanation">{periodExplanation[billingPeriod]}</p>}
               {offer && <DualPrices prices={offer.prices} selected={billingPeriod} />}
               {!shared && offer?.provider === 'hetzner' && <HetznerTraffic className="info-box" includedBytes={offer.includedTrafficBytes} overage={offer.trafficOverage} />}
+              {!shared && offer?.provider === 'hetzner' && <p className="info-box">پس از آماده‌شدن سرور، نشانی اتصال و روش ورود اولیه را در «جزئیات سرور ← سیستم‌عامل و دسترسی» ببینید. اگر هتزنر رمز اولیه صادر کند، آن را در همین نشست سفارش به‌صورت یک‌بارمصرف دریافت کنید.</p>}
+              {!shared && offer?.provider === 'hetzner' && <p className="info-box">پس از تحویل، در صورت پشتیبانی این سرور، «جزئیات سرور ← شبکه ← تعویض IPv4 اصلی» هزینه را پیش از تأیید نشان می‌دهد. تعویض ممکن است اتصال را موقتاً قطع کند. برای بررسی اختلال از <LinkButton to="/tickets" variant="secondary" size="sm">پشتیبانی</LinkButton> کمک بگیرید.</p>}
               {shared ? <p className="info-box">نام اولیه سرور توسط سرویس مرجع تعیین می‌شود. مبلغ تومانی برآورد نرخ جاری است؛ تسویه با تعرفه و نرخ معتبر هنگام ثبت سفارش انجام می‌شود.</p> : <Input label="نام سرور" value={name} disabled={submitting} maxLength={63} dir="ltr" placeholder="my-server" onChange={(event) => { setName(event.target.value); setSubmitError(null) }}
                 hint="۳ تا ۶۳ نویسه انگلیسی، عدد یا خط تیره؛ ابتدا و انتها حرف یا عدد باشد." error={name && !nameValid ? 'نام سرور معتبر نیست.' : undefined} />
               }
@@ -504,7 +526,7 @@ export function RegisterDomainPage() {
 
 const periodExplanation: Record<BillingPeriod, string> = {
   monthly: 'با پرداخت ماهانه، قیمت سرور برای کل یک ماه پرداخت‌شده ثابت می‌ماند و تغییر نرخ دلار در طول این دوره مبلغ شما را افزایش نمی‌دهد. مبلغ دوره بعد هنگام تمدید بر اساس تعرفه معتبر آن زمان تعیین می‌شود.',
-  hourly: 'در پرداخت ساعتی، هزینه هر ساعت با نرخ معتبر دلار در همان ساعت محاسبه و از کیف پول کسر می‌شود. به دلیل نوسانات ارزی و حاشیه سود پایین، قیمت ساعتی ممکن است هر ساعت تغییر کند. مبلغ واقعی برداشت دقیق است و گرد کردن صرفاً برای نمایش قیمت انجام می‌شود.',
+  hourly: 'سرور ساعتی را می‌توانید کمتر از یک روز نگه دارید. هزینهٔ هر ساعت با نرخ معتبر همان ساعت محاسبه می‌شود و ممکن است تغییر کند. خاموش‌کردن سرور هزینه را متوقف نمی‌کند. پس از تأیید حذف توسط ارائه‌دهنده، برداشت‌های بعدی متوقف می‌شوند.',
 }
 function DualPrices({ prices, selected }: { prices: Array<{ period: BillingPeriod; totalRial: number }>; selected: BillingPeriod | '' }) {
   return <span className="storefront-dual-prices">{periodOrder.map(period => {

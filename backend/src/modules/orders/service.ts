@@ -108,6 +108,7 @@ export interface CreateOrderInput {
   expectedCoverageDays?: number
   retailOnly?: boolean
   authorize?: OperationAuthorization
+  provisioningSessionId?: string
 }
 
 export async function createOrderFromQuote(db: DbClient, input: CreateOrderInput) {
@@ -184,7 +185,8 @@ export async function createOrderFromQuote(db: DbClient, input: CreateOrderInput
       unitAmountRial: lockedQuote.totalRial,
       totalRial: lockedQuote.totalRial,
       providerRef: lockedQuote.providerProductId,
-      metadata: { quoteId: lockedQuote.id },
+      metadata: { quoteId: lockedQuote.id, ...(lockedQuote.provider === 'hetzner' && input.provisioningSessionId ?
+        { provisioningSessionId: input.provisioningSessionId } : {}) },
     })
 
     await tx.insert(orderEvents).values({

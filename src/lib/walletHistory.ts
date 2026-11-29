@@ -6,6 +6,10 @@ export const emptyAmount = '—'
 
 type Movement = Pick<Transaction, 'amount' | 'amountRial' | 'direction' | 'status' | 'formattedAmount'>
 
+export function ledgerDescription(item: Transaction) {
+  return item.renewal?.serverName ? `تمدید خودکار سرور ${item.renewal.serverName}` : item.description || transactionCategory(item)
+}
+
 function formatAbsoluteRial(rial: number) {
   const whole = Math.trunc(rial / 10)
   const fraction = rial % 10
@@ -47,7 +51,7 @@ export const transactionStatus = (status: string) => Object.hasOwn(statuses, sta
 
 export function transactionsCsv(transactions: Transaction[], timezone?: string) {
   const rows = [['شرح', 'کیف پول', ...movementHeaders, 'زمان ثبت تراکنش', 'سررسید تمدید', 'وضعیت', 'نوع', 'نوع مرجع', 'شناسه مرجع'],
-    ...transactions.map(item => [item.description, item.wallet || emptyAmount, ...movementAmounts(item), formatFaDateTime(item.date, timezone),
+    ...transactions.map(item => [ledgerDescription(item) + (item.invoiceNumber ? ` · ${item.invoiceNumber}` : ''), item.wallet || emptyAmount, ...movementAmounts(item), formatFaDateTime(item.date, timezone),
       item.scheduledAt ? formatFaDateTime(item.scheduledAt, timezone) : emptyAmount, transactionStatus(item.status), transactionCategory(item),
       item.referenceType ?? emptyAmount, item.referenceId ?? emptyAmount])]
   const cell = (value: string) => {

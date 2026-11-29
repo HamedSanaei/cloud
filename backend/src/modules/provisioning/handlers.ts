@@ -1,10 +1,12 @@
 import { enqueueSms, dispatchSms } from '../notifications/sms.js'
+import { dispatchTicketReplyEmails } from '../tickets/email.js'
 import { sweepSmsEvents, smsToman, smsDate } from '../notifications/sms-events.js'
 import { isRenewalPriceBlocked, latestApprovedEuro, renewalPrice } from '../pricing/renewal.js'
 import { fxMaxAgeMs, getActiveFxRate } from '../pricing/service.js'
 import { monitorEuroRenewals, observeRenewalAlert, resolveRenewalAlerts } from '../billing/renewal-alerts.js'
 import { observeHetznerTraffic, settleTrafficCharges, sweepStandaloneHetznerTraffic, trafficCharges, warnTrafficFunds } from '../billing/hetzner-traffic.js'
 import { getConfig } from '../../config.js'
+import { createLogger } from '../../logger.js'
 /**
  * Job handlers. These are plain functions (no BullMQ dependency) so they can
  * be unit-tested directly. The worker wraps them with retry/backoff.
@@ -41,7 +43,7 @@ import { advancePrimaryIpv4 } from '../servers/primary-ip-operation.js'
 import { replacePrimaryIpv4 } from '../servers/primary-ip-request.js'
 import { notifyServerOperation, publishNotification } from '../notifications/service.js'
 import type { ManagementAction } from '../providers/customer.interface.js'
-import { purgeExpiredServerSecrets } from '../servers/secrets.js'
+import { purgeExpiredServerSecrets, sealServerSecret } from '../servers/secrets.js'
 import { settleRejectedProvision } from './rejection.js'
 import { recordEvent } from '../system/events.js'
 
@@ -49,6 +51,7 @@ export interface HandlerContext {
   db: DbClient
   queues: CloudQueues
 }
+const deliveryLogger = createLogger('notification-delivery')
 
 const MAX_PROVISION_ATTEMPTS = 5
 
@@ -187,6 +190,11 @@ export async function handleProvision(ctx: HandlerContext, data: { orderId: stri
       diskGb: offer?.diskGb ?? 0,
       trafficLimitGb: offer?.trafficGb ?? null,
     })
+    if (order.provider === 'hetzner' && result.initialPassword) {
+      const item = await db.query.orderItems.findFirst({ where: t => and(eq(t.orderId, order.id), eq(t.kind, 'vps')), columns: { metadata: true } })
+      const sessionId = (item?.metadata as { provisioningSessionId?: string } | null)?.provisioningSessionId
+      if (sessionId) await sealServerSecret(db, server, op, result.initialPassword, sessionId)
+    }
 
     // Best-effort: fetch the resulting server to fill IPs.
     let view
@@ -544,8 +552,13 @@ export async function completeOrderFromRecovery(db: DbClient, op: typeof provide
 export async function handleServerSync(ctx: HandlerContext, data: { serverId?: string }) {
   const { db, queues } = ctx
   if (!data.serverId) {
-    await sweepSmsEvents(db)
-    await dispatchSms(db)
+    const delivery = await Promise.allSettled([
+      sweepSmsEvents(db).then(() => dispatchSms(db)),
+      dispatchTicketReplyEmails(db),
+    ])
+    for (const [index, result] of delivery.entries()) {
+      if (result.status === 'rejected') deliveryLogger.error({ channel: index === 0 ? 'sms' : 'email' }, 'notification dispatch failed')
+    }
     await purgeExpiredServerSecrets(db)
     const pending = await db.query.servers.findMany({ where: (t) => inArray(t.status, ['provisioning', 'active', 'suspended']) })
     for (const server of pending) await queues.addServerSync(server.id)
@@ -594,7 +607,7 @@ async function finishServerActivation(db: DbClient, serverId: string, view: Prov
     await tx.insert(orderEvents).values({ orderId: order.id, fromStatus: order.status, toStatus: 'active', reason: 'provider server is running' })
     await publishNotification(tx, { userId: order.userId, eventKey: `order:${order.id}:active`,
       title: 'سرور شما آماده است', body: `سرور «${order.hostname}» با موفقیت ساخته شد.`, type: 'success',
-      href: server.provider === 'hetzner' ? `/servers/${server.id}` : '/servers' })
+      href: server.provider === 'hetzner' ? `/servers/${server.id}?tab=access` : '/servers' })
   })
 }
 

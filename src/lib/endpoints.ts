@@ -165,8 +165,9 @@ export async function getOfferImages(offerId: string): Promise<Array<{ id: strin
 }
 
 export interface InfrastructureCapabilities {
-  ips: { enabled: boolean; reason?: string }
-  trafficPackages: { enabled: boolean; reason?: string }
+  ips: { enabled: boolean; reason?: string; purchasePlanned?: boolean }
+  trafficPackages: { enabled: boolean; reason?: string; planned?: boolean }
+  domains?: { enabled: boolean; reason?: string; planned?: boolean }
 }
 
 export async function getInfrastructureCapabilities(): Promise<InfrastructureCapabilities> {
@@ -246,10 +247,10 @@ export async function listWallets(): Promise<Wallet[]> {
   return unwrapList<Wallet>(payload)
 }
 
-export async function listTransactions(period: '24h' | '7d'): Promise<{ rows: Transaction[]; complete: boolean }> {
+export async function listTransactions(period: '24h' | '7d' | { since: number; until: number }): Promise<{ rows: Transaction[]; complete: boolean }> {
   if (noApi()) return { rows: [], complete: true }
-  const end = Date.now()
-  const since = end - (period === '24h' ? 1 : 7) * 86400000
+  const end = typeof period === 'string' ? Date.now() : period.until
+  const since = typeof period === 'string' ? end - (period === '24h' ? 1 : 7) * 86400000 : period.since
   const range = new URLSearchParams({ since: new Date(since).toISOString(), until: new Date(end).toISOString(), limit: '100' })
   const rows: Transaction[] = []
   let offset = 0
@@ -278,8 +279,14 @@ async function listCustomerHistory<T>(path: string, filters: HistoryFilters): Pr
 export const listFinancialDocuments = (type: 'invoice' | 'charge', filters: HistoryFilters) =>
   listCustomerHistory<Invoice | ChargeRequest>(type === 'invoice' ? '/invoices' : '/charge-requests', filters)
 
+export async function getInvoice(id: string) {
+  return (await apiGet<{ data: Invoice }>('/invoices/' + encodeURIComponent(id))).data
+}
+
 // --- Tickets ----------------------------------------------------------------
 export const listTickets = (filters: HistoryFilters) => listCustomerHistory<Ticket>('/tickets', filters)
+export const replyToTicket = (id: string, input: { requestId: string; body: string }) =>
+  apiPost('/tickets/' + encodeURIComponent(id) + '/replies', input)
 
 export async function markTicketRepliesRead(ticketId: string, ids: string[]) {
   for (let start = 0; start < ids.length; start += 200) {

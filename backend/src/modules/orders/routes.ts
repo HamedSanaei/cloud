@@ -33,6 +33,7 @@ export const registerOrderRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asyn
       hostname: input.hostname ?? '',
       idempotencyKey,
       authorize,
+      provisioningSessionId: user.sessionId,
     })
 
     // Replay recovers a failed enqueue after payment committed. The queue uses

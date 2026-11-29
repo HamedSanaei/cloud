@@ -7,15 +7,22 @@ import { AppError, BadRequestError, ForbiddenError } from '../../lib/errors.js'
 
 export type ChallengeKind = 'email_login' | 'email_register' | 'phone_login' | 'phone_register' | 'phone_recovery' | 'phone_operation' | 'password_recovery' | 'totp' | 'google_oauth' | 'server_operation_email' | 'account_email'
 
-// SMS has a separate fixed security policy; email/TOTP keep their configuration.
+// Keep SMS attempt limits and cooldown configuration independent of email.
 const SMS_MAX_ATTEMPTS = 3
+const EMAIL_RESEND_SECONDS = 60
 const smsKinds = ['phone_login', 'phone_register', 'phone_recovery', 'phone_operation']
+const emailKinds: ChallengeKind[] = ['email_login', 'email_register', 'password_recovery', 'server_operation_email', 'account_email']
 function lockedOtp(): AppError {
   return new AppError(403, 'otp_locked', 'تعداد تلاش‌ها بیش از حد مجاز است؛ پس از پایان اعتبار کد، دوباره درخواست دهید', { attemptsRemaining: 0 })
 }
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
+}
+
+export async function recordEmailDelivery(db: DbOrTx, token: string) {
+  await db.update(authChallenges).set({ resendAfter: new Date(Date.now() + EMAIL_RESEND_SECONDS * 1000) })
+    .where(and(eq(authChallenges.tokenHash, hashToken(token)), inArray(authChallenges.kind, emailKinds), isNull(authChallenges.consumedAt)))
 }
 
 function hashCode(id: string, code: string): string {
@@ -43,6 +50,7 @@ export async function issueChallenge(
   },
 ) {
   const config = getConfig()
+  const resendSeconds = emailKinds.includes(input.kind) ? EMAIL_RESEND_SECONDS : config.AUTH_OTP_RESEND_SECONDS
   const id = randomUUID()
   const token = `ch_${randomBytes(32).toString('base64url')}`
   const code = input.code ?? String(randomInt(0, 1_000_000)).padStart(6, '0')
@@ -77,31 +85,49 @@ export async function issueChallenge(
     })
   }
 
-  await db
-    .update(authChallenges)
-    .set({ consumedAt: new Date() })
-    .where(and(eq(authChallenges.kind, input.kind), eq(authChallenges.identifier, input.identifier), isNull(authChallenges.consumedAt)))
+  const persist = async (target: DbOrTx, previous?: typeof authChallenges.$inferSelect) => {
+    await target.update(authChallenges).set({ consumedAt: new Date() })
+      .where(and(eq(authChallenges.kind, input.kind), eq(authChallenges.identifier, input.identifier), isNull(authChallenges.consumedAt)))
 
-  await db.insert(authChallenges).values({
-    id,
-    tokenHash: hashToken(token),
-    codeHash: hashCode(id, code),
-    kind: input.kind,
-    identifier: input.identifier,
-    userId: input.userId ?? null,
-    payload: input.payload,
-    maxAttempts: config.AUTH_OTP_MAX_ATTEMPTS,
-    attempts: input.attempts ?? 0,
-    resendCount: input.resendCount ?? 0,
-    expiresAt: input.expiresAt ?? new Date(now + config.AUTH_OTP_TTL_SECONDS * 1000),
-    resendAfter: new Date(now + config.AUTH_OTP_RESEND_SECONDS * 1000),
-  })
+    await target.insert(authChallenges).values({
+      id,
+      tokenHash: hashToken(token),
+      codeHash: hashCode(id, code),
+      kind: input.kind,
+      identifier: input.identifier,
+      userId: input.userId ?? null,
+      payload: input.payload,
+      maxAttempts: config.AUTH_OTP_MAX_ATTEMPTS,
+      attempts: previous?.attempts ?? input.attempts ?? 0,
+      resendCount: previous ? previous.resendCount + 1 : input.resendCount ?? 0,
+      expiresAt: input.expiresAt ?? new Date(now + config.AUTH_OTP_TTL_SECONDS * 1000),
+      resendAfter: new Date(Date.now() + resendSeconds * 1000),
+    })
+  }
+
+  if (input.kind === 'email_login' || input.kind === 'email_register' || input.kind === 'password_recovery') {
+    await db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`email-otp:${input.kind}:${input.identifier}`}, 0))`)
+      const [previous] = await tx.select().from(authChallenges).where(and(eq(authChallenges.kind, input.kind),
+        eq(authChallenges.identifier, input.identifier), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date())))
+        .orderBy(desc(authChallenges.createdAt), desc(authChallenges.id)).limit(1).for('update')
+      if (input.resendToken && previous?.tokenHash !== hashToken(input.resendToken)) throw new BadRequestError('درخواست تأیید معتبر نیست؛ دوباره از ابتدا تلاش کنید')
+      if (previous) {
+        const wait = Math.ceil((previous.resendAfter.getTime() - Date.now()) / 1000)
+        if (wait > 0) throw new AppError(429, 'cooldown', `ارسال مجدد تا ${wait} ثانیه دیگر امکان‌پذیر است`, { retryAfter: wait })
+        if (previous.attempts >= previous.maxAttempts || previous.resendCount >= config.AUTH_OTP_MAX_RESENDS) {
+          throw new ForbiddenError('تعداد تلاش یا ارسال به حد مجاز رسیده است؛ پس از پایان اعتبار دوباره تلاش کنید')
+        }
+      }
+      await persist(tx, previous)
+    })
+  } else await persist(db)
 
   return {
     token,
     code,
     expiresIn: input.expiresAt ? Math.max(0, Math.floor((input.expiresAt.getTime() - Date.now()) / 1000)) : config.AUTH_OTP_TTL_SECONDS,
-    resendAfter: config.AUTH_OTP_RESEND_SECONDS,
+    resendAfter: resendSeconds,
   }
 }
 

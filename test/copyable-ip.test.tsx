@@ -66,7 +66,7 @@ it('removes copy and pending feedback when an address becomes unavailable', asyn
 it('replaces historical addresses on deleted list rows while retaining the details/history link', () => {
   const row: Server = { ...readyServer, status: 'inactive', lifecycle: 'terminated', ip: addresses[0], ipv6: addresses[1] }
   render(<MemoryRouter><table><tbody><ServerTableRow server={row} /></tbody></table></MemoryRouter>)
-  expect(screen.getByText('سرور حذف شده؛ آدرس فعال ندارد')).toBeTruthy()
+  expect(screen.getByTitle('سرور حذف شده؛ آدرس فعال ندارد').textContent).toBe('—')
   expect(screen.queryByRole('button', { name: /کپی آی‌پی/ })).toBeNull()
   for (const address of addresses) expect(screen.queryByText(address)).toBeNull()
   expect(screen.getByRole('link', { name: 'مشاهده جزئیات' }).getAttribute('href')).toBe(`/servers/${row.id}`)

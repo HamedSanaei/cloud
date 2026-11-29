@@ -839,6 +839,15 @@ export const ticketReplies = pgTable('ticket_replies', {
   customerReadAt: timestamp('customer_read_at', { withTimezone: true }),
 }, t => [index('ticket_replies_ticket_idx').on(t.ticketId, t.createdAt)])
 
+export const ticketReplyEmails = pgTable('ticket_reply_emails', {
+  replyId: uuid('reply_id').primaryKey().references(() => ticketReplies.id, { onDelete: 'cascade' }),
+  recipientHash: text('recipient_hash').notNull(),
+  status: varchar('status', { length: 32 }).notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [index('ticket_reply_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`)])
+
 export const chargeRequests = pgTable(
   'charge_requests',
   {

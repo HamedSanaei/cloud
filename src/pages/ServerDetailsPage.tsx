@@ -20,19 +20,21 @@ import { MetricChart } from '../components/servers/MetricChart'
 import { useAuth } from '../auth/AuthContext'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { formatFaDateTime, formatFaNumber, formatToman } from '../lib/format'
-import { formatTrafficTb, isTrafficByteCount } from '../../backend/src/contracts/home-tariffs'
-import { HetznerTraffic } from '../components/servers/HetznerTraffic'
+import { isTrafficByteCount } from '../../backend/src/contracts/home-tariffs'
+import { formatPanelTrafficTb, HetznerTraffic } from '../components/servers/HetznerTraffic'
 import { actionLabels, getResizeOptions, getServerDetail, getServerMetrics, previewResize, recheckServerOperation, submitPrimaryIpv4, submitServerAction,
   type ManagementAction, type PrimaryIpv4Quote, type ResizePreview, type ServerDetail, type ServerOperation } from '../lib/serverManagement'
 
 const missing = 'در دسترس نیست'
-const trafficUsage = (bytes: number | null | undefined) => isTrafficByteCount(bytes) ? formatTrafficTb(bytes) : missing
+const trafficUsage = (bytes: number | null | undefined) => isTrafficByteCount(bytes) ? formatPanelTrafficTb(bytes) : missing
 const amount = (value: number | null) => value === null ? missing : formatToman(value / 10)
 const periodLabels: Record<string, string> = { HOURLY: 'ساعتی', DAILY: 'روزانه', MONTHLY: 'ماهانه' }
-const tabs = [['overview', 'نمای کلی'], ['monitoring', 'مانیتورینگ'], ['operations', 'عملیات'], ['resize', 'تغییر پلن'], ['access', 'سیستم‌عامل و دسترسی'], ['console', 'کنسول'], ['settings', 'تنظیمات']] as const
+const tabs = [['overview', 'نمای کلی'], ['monitoring', 'مانیتورینگ'], ['operations', 'عملیات'], ['resize', 'تغییر پلن'], ['access', 'سیستم‌عامل و دسترسی'], ['console', 'کنسول'], ['billing', 'اشتراک و هزینه'], ['settings', 'تنظیمات']] as const
 type ActionRequest = { action: ManagementAction; input: Record<string, unknown>; imageLabel?: string; resizePreview?: ResizePreview; protectionChange?: ProtectionChange } | { action: 'replace_primary_ipv4'; quote: PrimaryIpv4Quote }
 export function ServerDetailsPage() {
   const { id = '' } = useParams(), [search, setSearch] = useSearchParams(), tab = search.get('tab') || 'overview'
+  const [consoleServer, setConsoleServer] = useState<string | null>(null)
+  if (tab === 'console' && consoleServer !== id) setConsoleServer(id)
   const fresh = useRef(false)
   const deleteBlockId = useId()
   const detail = useApiQuery(() => {
@@ -168,7 +170,7 @@ export function ServerDetailsPage() {
       recovery={operationRecovery} recheck={recheck} checking={checkingState} openOperations={() => setSearch({ tab: 'operations' })} ask={ask} />}
     {tab === 'access' && <ServerAccess key={server.id} server={server} busy={busy} loading={detail.loading} stale={!!detail.error}
       ask={ask} reveal={setSecretOperation} recheck={recheck} openTab={tab => setSearch({ tab })} />}
-    {tab === 'console' && <div className="server-detail-columns"><ServerConsole key={server.id} serverId={server.id}
+    {consoleServer === server.id && <div className="server-detail-columns" hidden={tab !== 'console'}><ServerConsole key={server.id} serverId={server.id}
       block={consoleBlock ?? (detail.error ? 'refresh_failed' : checkingState ? 'checking' : null)} recheck={recheck}
       openOperations={() => setSearch({ tab: 'operations' })} />
       <Card><h2>امکانات پیشرفته</h2><div className="server-advanced-links"><Button variant="secondary" onClick={() => setSearch({ tab: 'storage' })}>Snapshot، Backup و Volume</Button><Button variant="secondary" onClick={() => setSearch({ tab: 'network' })}>شبکه، حفاظت و Rescue</Button></div><p>{server.capabilities.unavailableReason}</p></Card></div>}
@@ -184,7 +186,7 @@ export function ServerDetailsPage() {
       {latestIpChange && <ServerOperationStatus operation={latestIpChange} />}
       {blockingOperation?.action === 'replace_primary_ipv4' && operationRecovery}</Card></>}
     {!tabs.some(([value]) => value === tab) && !['storage', 'network'].includes(tab) && <Card><p>این بخش یافت نشد.</p><Button onClick={() => setSearch({ tab: 'overview' })}>نمای کلی</Button></Card>}
-    <ServerBillingTerminationState server={server} />
+    {tab === 'billing' && <ServerBillingTerminationState server={server} />}
     {tab === 'settings' && <Card className="server-danger-zone">
       <div><h2>ناحیهٔ خطر</h2><p>داده‌ها از بین می‌روند. حذف باید در ارائه‌دهنده تأیید شود.</p></div>
       <Button variant="danger" disabled={disabled} aria-describedby={blockingOperation ? deleteBlockId : undefined} onClick={() => ask('delete')}>حذف دائمی سرور</Button>
@@ -248,7 +250,7 @@ function LiveServerMonitoring({ server }: { server: ServerDetail }) {
   const [window, setWindow] = useState('1h'), metrics = useApiQuery(() => getServerMetrics(server.id, window), [server.id, window])
   const group = (prefix: string, unit?: string) => Object.fromEntries(Object.entries(metrics.data?.series ?? {}).filter(([key]) => key.startsWith(prefix) && (!unit || key.includes(`.${unit === 'bytes' ? 'bandwidth' : unit}.`))))
   return <><div className="server-window-filter"><Select label="بازهٔ زمانی" value={window} onChange={event => setWindow(event.target.value)}><option value="1h">یک ساعت</option><option value="6h">شش ساعت</option><option value="24h">۲۴ ساعت</option></Select><Button variant="secondary" disabled={metrics.loading} onClick={metrics.refetch}>دریافت مجدد</Button></div>
-    {metrics.loading ? <LoadingState label="دریافت دادهٔ مانیتورینگ…" /> : metrics.error ? <QueryError message={metrics.error} onRetry={metrics.refetch} /> : <div className="server-chart-grid"><MetricChart title="CPU (%)" unit="%" series={group('cpu')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Network (bytes/s)" unit="bytes/s" series={group('network.', 'bytes')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Network (packets/s)" unit="packets/s" series={group('network.', 'pps')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Disk I/O (bytes/s)" unit="bytes/s" series={group('disk.', 'bandwidth')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Disk I/O (operations/s)" unit="operations/s" series={group('disk.', 'iops')} metrics={metrics.data} timezone={user?.timezone} /><Card><h3>سهمیهٔ ترافیک</h3><p>مصرف خروجی: {trafficUsage(server.facts?.outgoingTrafficBytes)}</p><p>سهمیهٔ اعلام‌شده: {formatTrafficTb(server.facts?.includedTrafficBytes ?? server.billing.includedTrafficBytes)}</p><p className="server-muted">{server.facts?.trafficPeriod || 'دورهٔ مصرف از API ارائه نشده است.'}</p></Card></div>}
+    {metrics.loading ? <LoadingState label="دریافت دادهٔ مانیتورینگ…" /> : metrics.error ? <QueryError message={metrics.error} onRetry={metrics.refetch} /> : <div className="server-chart-grid"><MetricChart title="CPU (%)" unit="%" series={group('cpu')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Network (bytes/s)" unit="bytes/s" series={group('network.', 'bytes')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Network (packets/s)" unit="packets/s" series={group('network.', 'pps')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Disk I/O (bytes/s)" unit="bytes/s" series={group('disk.', 'bandwidth')} metrics={metrics.data} timezone={user?.timezone} /><MetricChart title="Disk I/O (operations/s)" unit="operations/s" series={group('disk.', 'iops')} metrics={metrics.data} timezone={user?.timezone} /><Card><h3>سهمیهٔ ترافیک</h3><p>مصرف خروجی: {trafficUsage(server.facts?.outgoingTrafficBytes)}</p><p>سهمیهٔ اعلام‌شده: {formatPanelTrafficTb(server.facts?.includedTrafficBytes ?? server.billing.includedTrafficBytes)}</p><p className="server-muted">{server.facts?.trafficPeriod || 'دورهٔ مصرف از API ارائه نشده است.'}</p></Card></div>}
   </>
 }
 function ServerResize({ server, disabled, recovery, checking, recheck, openOperations, ask }: {

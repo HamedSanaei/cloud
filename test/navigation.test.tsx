@@ -268,7 +268,7 @@ describe('Penpot routes with canonical integration ENABLED', () => {
     await screen.findByText('Fixture transaction 40')
     const history = within(document.querySelector('.wallet-transactions') as HTMLElement)
     expect(history.getAllByRole('row')).toHaveLength(41)
-    expect(history.getByRole('button', { name: 'دانلود' }).hasAttribute('disabled')).toBe(false)
+    expect(history.getByRole('button', { name: 'دانلود تراکنش‌های این بازه' }).hasAttribute('disabled')).toBe(false)
     expect(requests.filter(request => request.method === 'POST')).toHaveLength(0)
   })
 
@@ -353,7 +353,7 @@ describe('Penpot routes with canonical integration ENABLED', () => {
     await user.click(screen.getByRole('button', { name: 'ارسال کد به ایمیل' }))
     expect(requests.filter(r => r.path === '/platform/orders')).toHaveLength(0)
     await user.type(await screen.findByLabelText('کد تأیید ایمیل'), '۱۲۳۴۵۶')
-    await user.click(screen.getByRole('button', { name: 'تأیید کد و ادامه' }))
+    await user.click(screen.getByRole('button', { name: 'تأیید کد و ثبت سفارش' }))
     await waitFor(() => expect(requests.filter(r => r.path === '/platform/orders')).toHaveLength(1))
     const order = requests.find(r => r.path === '/platform/orders')!
     expect(order.body).toEqual({ offerId, image: 'ubuntu-24.04', expectedMinor: 4, expectedCurrency: 'USD' })
@@ -376,13 +376,13 @@ describe('Penpot routes with canonical integration ENABLED', () => {
     await user.click(screen.getByRole('button', { name: 'تایید و ایجاد سرور' }))
     await user.click(screen.getByRole('button', { name: 'ارسال کد به ایمیل' }))
     await user.type(await screen.findByLabelText('کد تأیید ایمیل'), '123456')
-    await user.click(screen.getByRole('button', { name: 'تأیید کد و ادامه' }))
+    await user.click(screen.getByRole('button', { name: 'تأیید کد و ثبت سفارش' }))
     await screen.findByText('نتیجه درخواست نامشخص است.')
     await user.click(screen.getByRole('button', { name: 'ارسال دوبارهٔ کد' }))
     const code = screen.getByLabelText('کد تأیید ایمیل') as HTMLInputElement
     await waitFor(() => expect(code.value).toBe(''))
     await user.type(code, '654321')
-    await user.click(screen.getByRole('button', { name: 'تأیید کد و ادامه' }))
+    await user.click(screen.getByRole('button', { name: 'تأیید کد و ثبت سفارش' }))
     await waitFor(() => expect(requests.filter(r => r.path === '/platform/orders')).toHaveLength(2))
     const orders = requests.filter(r => r.path === '/platform/orders')
     expect(orders[0].key).toBe(orders[1].key)
