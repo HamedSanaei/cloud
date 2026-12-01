@@ -187,7 +187,9 @@ export const registerFrontendCompatRoutes: FastifyPluginAsync<{ ctx: AppContext 
 
   app.get('/ips', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
-    return { data: await listServerAddresses(db, requireUser(request).id) }
+    const userId = requireUser(request).id
+    return { data: await db.transaction(tx => listServerAddresses(tx, userId, true),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' }) }
   })
   app.post('/ips', notOffered('آی‌پی اختصاصی'))
   app.get('/traffic-packages', async () => ({ data: [] }))

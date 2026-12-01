@@ -1,5 +1,6 @@
 import { enqueueSms, dispatchSms } from '../notifications/sms.js'
 import { dispatchSmsCreditEmails, monitorSmsCredit } from '../notifications/sms-credit.js'
+import { dispatchBillingEmails } from '../notifications/billing-email.js'
 import { dispatchTicketCreatedEmails } from '../tickets/admin-email.js'
 import { dispatchTicketReplyEmails } from '../tickets/email.js'
 import { dispatchServerActivationEmails, enqueueServerActivationEmail } from '../servers/activation-email.js'
@@ -24,9 +25,9 @@ import { createLogger } from '../../logger.js'
  *    schedules reconciliation — never a blind re-order and never an
  *    automatic refund.
  */
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { DbClient } from '../../db/index.js'
-import { invoices, invoiceItems, orderEvents, orders, providerOperations, renewalAttempts, servers, subscriptions, users } from '../../db/schema.js'
+import { invoices, invoiceItems, orderEvents, orders, providerOperations, renewalAttempts, servers, subscriptions, users, wallets } from '../../db/schema.js'
 import {
   AppError,
   ProviderPermanentError,
@@ -567,9 +568,10 @@ export async function handleServerSync(ctx: HandlerContext, data: { serverId?: s
       dispatchTicketCreatedEmails(db),
       dispatchServerActivationEmails(db),
       monitorSmsCredit(db).then(() => dispatchSmsCreditEmails(db)),
+      dispatchBillingEmails(db),
     ])
     for (const [index, result] of delivery.entries()) {
-      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'admin-ticket-email', 'activation-email', 'sms-credit-email'][index] }, 'notification dispatch failed')
+      if (result.status === 'rejected') deliveryLogger.error({ channel: ['sms', 'ticket-email', 'admin-ticket-email', 'activation-email', 'sms-credit-email', 'billing-email'][index] }, 'notification dispatch failed')
     }
     await purgeExpiredServerSecrets(db)
     const pending = await db.query.servers.findMany({ where: (t) => inArray(t.status, ['provisioning', 'active', 'suspended']) })
@@ -707,7 +709,7 @@ async function syncLegacyPowerState(db: DbClient, server: typeof servers.$inferS
         or ${providerOperations.responseMetadata}->>'observedReboot' = 'true')))`
     const completed = await tx.update(providerOperations).set({ status: 'succeeded', lastError: null, completedAt: now, updatedAt: now }).where(and(
       accepted, target,
-    )).returning({ id: providerOperations.id, action: providerOperations.action })
+    )).returning({ id: providerOperations.id, action: providerOperations.action, requestMetadata: providerOperations.requestMetadata })
     for (const op of completed) await notifyServerOperation(tx, server, op, 'succeeded')
     return completed.map(op => op.id)
   })
@@ -954,6 +956,8 @@ async function protectHourlyServers(ctx: HandlerContext): Promise<Set<string>> {
   const owners = await db.selectDistinct({ userId: servers.userId }).from(servers)
     .innerJoin(subscriptions, eq(servers.subscriptionId, subscriptions.id))
     .where(inArray(servers.status, ['active', 'suspended']))
+    .union(db.select({ userId: wallets.userId }).from(wallets)
+      .where(and(isNull(wallets.mergedInto), isNotNull(wallets.lowBalanceEmailEpisodeId))))
   const shutdowns = new Set<string>()
   for (const owner of owners) {
     const requests = await db.transaction(async (tx) => {

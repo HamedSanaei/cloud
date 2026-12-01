@@ -137,8 +137,14 @@ export async function applyWalletTransaction(
       manual_debit: 'از کیف پول برداشت شد', adjustment: 'موجودی کیف پول اصلاح شد', renewal: 'پرداخت تمدید تأیید شد',
       traffic_overage: 'هزینه ترافیک مازاد پرداخت شد' } as const
     if (input.type !== 'purchase' && input.amountRial > 0) {
-      await publishNotification(tx, { userId, eventKey: `wallet-transaction:${txRow.id}`, title: titles[input.type],
-        body: `مبلغ ${rialToToman(input.amountRial).toLocaleString('fa-IR')} تومان.`, href: '/wallet', type: 'success' })
+      const manual = input.referenceType === 'admin_adjustment' && (input.type === 'manual_credit' || input.type === 'manual_debit')
+      const direction = input.type === 'manual_credit' ? 'افزایش' : 'کاهش'
+      await publishNotification(tx, {
+        userId, eventKey: `wallet-transaction:${txRow.id}`, href: '/wallet', type: 'success',
+        title: manual ? `${direction} موجودی کیف پول توسط مدیریت` : titles[input.type],
+        body: manual ? `مدیریت موجودی کیف پول را به مبلغ ${input.amountRial.toLocaleString('fa-IR')} ریال ${direction} داد.`
+          : `مبلغ ${rialToToman(input.amountRial).toLocaleString('fa-IR')} تومان.`,
+      })
     }
     return { transaction: txRow, balanceAfterRial: balanceAfter, duplicate: false as const }
   })

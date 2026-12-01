@@ -101,6 +101,7 @@ export interface IpAddress {
   status: IpStatus
   server?: string
   datacenter: string
+  primaryReplacement?: { serverId: string; status: string | null; unavailableReason: string | null }
 }
 
 export interface TrafficPackage {

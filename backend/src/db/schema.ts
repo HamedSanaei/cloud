@@ -254,6 +254,7 @@ export const wallets = pgTable(
     balanceRial: bigint('balance_rial', { mode: 'number' }).notNull().default(0),
     isDefault: boolean('is_default').notNull().default(false),
     mergedInto: uuid('merged_into'),
+    lowBalanceEmailEpisodeId: uuid('low_balance_email_episode_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -848,6 +849,18 @@ export const ticketReplyEmails = pgTable('ticket_reply_emails', {
   nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [index('ticket_reply_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`)])
+
+export const billingNotificationEmails = pgTable('billing_notification_emails', {
+  eventKey: text('event_key').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  recipientHash: text('recipient_hash').notNull(),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  status: varchar('status', { length: 32 }).notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [index('billing_notification_emails_ready_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`)])
 
 export const adminInboxReads = pgTable('admin_inbox_reads', {
   adminId: uuid('admin_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

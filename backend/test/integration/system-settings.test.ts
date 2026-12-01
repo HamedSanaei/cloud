@@ -180,6 +180,9 @@ describe.skipIf(!dbAvailable)('store system security and real ledger integration
     const results = await Promise.all([response(), response()])
     expect(results.every(r => r.statusCode === 200)).toBe(true); expect(results[0]!.json().data.id).toBe(results[1]!.json().data.id)
     expect((await ctx.db.query.wallets.findFirst({ where: t => eq(t.id, customer.wallet.id) }))!.balanceRial).toBe(500000)
+    expect((await send(customer, 'GET', '/api/notifications')).json().data)
+      .toEqual([expect.objectContaining({ title: 'افزایش موجودی کیف پول توسط مدیریت', href: '/wallet',
+        body: expect.stringContaining('۵۰۰٬۰۰۰ ریال') })])
     expect((await send(a, 'POST', base + '/finance/adjustments', { ...payload, amountRial: 500001, proof: grant }, { 'idempotency-key': key })).statusCode).toBe(409)
     const foreign = { ...payload, walletId: other.wallet.id }
     expect((await send(a, 'POST', base + '/finance/adjustments', { ...foreign, proof: await proof(a, 'wallet.adjust', foreign) }, { 'idempotency-key': randomUUID() })).statusCode).toBe(404)
@@ -219,6 +222,9 @@ describe.skipIf(!dbAvailable)('store system security and real ledger integration
     const responses = await Promise.all([one, two].map(proof => send(a, 'POST', base + '/finance/adjustments', { ...allowed, proof }, { 'idempotency-key': randomUUID() })))
     expect(responses.map(r => r.statusCode).sort()).toEqual([200, 422])
     expect((await ctx.db.query.wallets.findFirst({ where: t => eq(t.id, customer.wallet.id) }))!.balanceRial).toBe(300000)
+    expect((await send(customer, 'GET', '/api/notifications')).json().data)
+      .toEqual([expect.objectContaining({ title: 'کاهش موجودی کیف پول توسط مدیریت', href: '/wallet' }),
+        expect.objectContaining({ title: 'کیف پول شارژ شد' })])
   })
   it('filters and exports sanitized audit/event records without raw secrets or customer data', async () => {
     const a = await account()

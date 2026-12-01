@@ -9,7 +9,7 @@ import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Input, Select, Toggle } from '../components/ui/FormControls'
 import { Modal } from '../components/ui/Modal'
-import { formatToman } from '../lib/format'
+import { formatToman, toAsciiDigits } from '../lib/format'
 import { iranResources, iranRateMaximum, type IranResource, type IranTariffs } from '../../backend/src/contracts/home-tariffs'
 import { isCreationCoverageDays, maxCreationCoverageDays } from '../../backend/src/contracts/creation-funding'
 import type { AccountRole } from '../../backend/src/contracts/account-role'
@@ -21,6 +21,7 @@ const ActionContext = createContext<RunSensitive>(() => undefined)
 export const useSensitive = () => useContext(ActionContext)
 const post = async <T,>(url: string, data: unknown, key?: string) => (await apiPost<{ data: T }>(base + url, data, key ? { headers: { 'idempotency-key': key } } : undefined)).data
 const get = async <T,>(url: string) => (await apiGet<{ data: T }>(base + url)).data
+const authorizeSensitive = async (action: string, payload: unknown) => (await post<{ proof: string }>('/authorize', { action, payload })).proof
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'عملیات تکمیل نشد.'
 const rial = (value: number) => new Intl.NumberFormat('fa-IR').format(value) + ' ریال'
 const countLabel: Record<string,string> = { users: 'کاربران', tickets: 'تیکت‌ها', wallets: 'کیف پول‌ها', wallet_transactions: 'گردش‌های مالی', orders: 'سفارش‌ها', order_items: 'اقلام سفارش', order_events: 'رویدادهای سفارش', invoices: 'فاکتورها', invoice_items: 'اقلام فاکتور', subscriptions: 'اشتراک‌ها', subscription_events: 'رویدادهای اشتراک', renewal_attempts: 'تلاش‌های تمدید', servers: 'سرورها', provider_operations: 'عملیات سرویس‌دهنده', wallet_payments: 'پرداخت‌ها', gateway_credentials: 'نسخه‌های مرچنت', admin_adjustments: 'تعدیل‌های مالی', pricing_rules: 'قواعد قیمت‌گذاری' }
@@ -36,7 +37,7 @@ function SimpleAdminActions({ children }: { children: ReactNode }) {
     setError('')
     void (async () => {
       try {
-        const { proof } = await post<{ proof: string }>('/authorize', { action, payload })
+        const proof = await authorizeSensitive(action, payload)
         await execute(proof)
       } catch (failure) {
         setError(errorText(failure))
@@ -365,25 +366,107 @@ function CreationFundingSettings() {
   </Card>
 }
 
+type AdjustmentDirection = 'credit' | 'debit'
+const adjustmentText = { credit: 'افزایش موجودی', debit: 'کاهش موجودی' }
+
+export function WalletAdjustmentForm({ user, initialDirection, onSaved, onCancel }: {
+  user: Pick<FinancialUser, 'id' | 'wallets'> & { name: string; email?: string | null }
+  initialDirection?: AdjustmentDirection
+  onSaved: (notice: string, result: Adjustment) => void
+  onCancel?: () => void
+}) {
+  const [direction, setDirection] = useState<AdjustmentDirection>(initialDirection ?? 'credit')
+  const [walletId, setWalletId] = useState(user.wallets[0]?.id ?? '')
+  const [amount, setAmount] = useState('')
+  const [reason, setReason] = useState('')
+  const [reference, setReference] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const request = useRef<{ serialized: string; key: string } | null>(null)
+  const inFlight = useRef(false)
+  const wallet = user.wallets.find(item => item.id === walletId)
+  const value = Number(toAsciiDigits(amount))
+  const after = (wallet?.balanceRial ?? 0) + (direction === 'credit' ? value : -value)
+  const validAmount = Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000_000
+  const valid = wallet && validAmount && Number.isSafeInteger(after) && after >= 0 && reason.trim().length >= 10 && reference.trim().length >= 3
+  return <form className="form-stack" onSubmit={async event => {
+    event.preventDefault()
+    if (!valid || inFlight.current) return
+    const payload = { userId: user.id, walletId, direction, amountRial: value, reason: reason.trim(), reference: reference.trim(), confirm: true }
+    const serialized = JSON.stringify(payload)
+    if (request.current?.serialized !== serialized) request.current = { serialized, key: crypto.randomUUID() }
+    inFlight.current = true
+    setBusy(true); setError('')
+    try {
+      const proof = await authorizeSensitive('wallet.adjust', payload)
+      const result = await post<Adjustment>('/finance/adjustments', { ...payload, proof }, request.current.key)
+      setAmount(''); setReason(''); setReference(''); request.current = null
+      onSaved(result.status === 'completed' ? `عملیات ${result.id} ثبت شد. موجودی جدید ${rial(result.afterRial!)} است.`
+        : `درخواست ${result.id} در انتظار بررسی است.`, result)
+    } catch (failure) { setError(errorText(failure)) }
+    finally { inFlight.current = false; setBusy(false) }
+  }}>
+    <p>صاحب حساب: {user.name} {user.email && <bdi dir="ltr">{user.email}</bdi>}</p>
+    {user.wallets.length > 1
+      ? <Select label="کیف پول هدف" disabled={busy} value={walletId} onChange={event => setWalletId(event.target.value)}>
+        {user.wallets.map(item => <option key={item.id} value={item.id}>{item.name} · {rial(item.balanceRial)}</option>)}
+      </Select>
+      : wallet && <p>کیف پول هدف: {wallet.name} · موجودی فعلی {rial(wallet.balanceRial)}</p>}
+    {!initialDirection && <Select label="نوع تعدیل" disabled={busy} value={direction} onChange={event => setDirection(event.target.value as AdjustmentDirection)}>
+      <option value="credit">{adjustmentText.credit}</option><option value="debit">{adjustmentText.debit}</option>
+    </Select>}
+    <Input label="مبلغ دقیق (ریال)" dir="ltr" inputMode="numeric" required disabled={busy} value={amount} onChange={event => setAmount(event.target.value)} />
+    <Input label="علت و توضیح اجباری" minLength={10} maxLength={500} required disabled={busy} value={reason} onChange={event => setReason(event.target.value)} />
+    <Input label="شناسهٔ پیگیری / تیکت" minLength={3} maxLength={120} required disabled={busy} value={reference} onChange={event => setReference(event.target.value)} />
+    {wallet && validAmount && <p>موجودی فعلی {rial(wallet.balanceRial)} · برآورد پس از تعدیل {rial(after)}</p>}
+    {error && <p role="alert">{error}</p>}
+    <div className="server-inline-actions">
+      <Button type="submit" disabled={busy || !valid}>{busy ? 'در حال ثبت…' : initialDirection ? 'تأیید و ثبت تعدیل' : 'بازبینی و تأیید تعدیل'}</Button>
+      {onCancel && <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>انصراف</Button>}
+    </div>
+  </form>
+}
+
+export function ProfileWalletActions({ user, onRefresh }: {
+  user: Parameters<typeof WalletAdjustmentForm>[0]['user']
+  onRefresh: () => void
+}) {
+  const access = useApiQuery(() => get<Capabilities>('/capabilities'))
+  const [direction, setDirection] = useState<AdjustmentDirection>()
+  const [notice, setNotice] = useState('')
+  if (!access.data?.allowed || !user.wallets.length) return null
+  return <>
+    {notice && <p role="status">{notice}</p>}
+    {direction
+      ? <><h3>{adjustmentText[direction]}</h3><WalletAdjustmentForm user={user} initialDirection={direction} onCancel={() => setDirection(undefined)}
+        onSaved={message => { setNotice(message); setDirection(undefined); onRefresh() }} /></>
+      : <div className="server-inline-actions">
+        <Button size="sm" variant="secondary" onClick={() => { setNotice(''); setDirection('credit') }}>{adjustmentText.credit}</Button>
+        <Button size="sm" variant="secondary" onClick={() => { setNotice(''); setDirection('debit') }}>{adjustmentText.debit}</Button>
+      </div>}
+  </>
+}
+
 export function SystemFinance() {
-  const [search, setSearch] = useState(''), [results, setResults] = useState<FinancialUser[]>([]), [user, setUser] = useState<FinancialUser | null>(null), [direction, setDirection] = useState('credit'), [amount, setAmount] = useState(''), [reason, setReason] = useState(''), [reference, setReference] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false), [page, setPage] = useState(1)
-  const key = useRef(crypto.randomUUID()), sensitive = useSensitive()
+  const [search, setSearch] = useState(''), [results, setResults] = useState<FinancialUser[]>([]), [user, setUser] = useState<FinancialUser | null>(null)
+  const [notice, setNotice] = useState(''), [busy, setBusy] = useState(false), [page, setPage] = useState(1)
+  const sensitive = useSensitive()
   const walletId = user?.wallets[0]?.id ?? ''
   const history = useApiQuery(() => get<Page<Adjustment>>('/finance/adjustments?' + new URLSearchParams({ page: String(page), ...(walletId ? { walletId } : {}) })), [page, walletId])
-  const wallet = user?.wallets[0], value = Number(amount), after = wallet ? wallet.balanceRial + (direction === 'credit' ? 1 : -1) * value : 0
-  const changed = () => { key.current = crypto.randomUUID() }
   return <div className="page-stack"><CreationFundingSettings /><MarketFxStatus /><Card><h2>یافتن دقیق حساب</h2><form className="system-search" onSubmit={async e => { e.preventDefault(); setBusy(true); setNotice(''); setUser(null); setResults([]); try { const found = await get<FinancialUser[]>('/finance/users?' + new URLSearchParams({ search })); setResults(found); if (!found.length) setNotice('حسابی پیدا نشد.') } catch (e) { setNotice(errorText(e)) } finally { setBusy(false) } }}>
     <Input label="شمارهٔ موبایل یا ایمیل کامل" required value={search} onChange={e => setSearch(e.target.value)} /><Button type="submit" disabled={busy}>جست‌وجوی حساب</Button></form>
-    {results.map(item => <button type="button" className={'system-user ' + (user?.id === item.id ? 'is-selected' : '')} aria-pressed={user?.id === item.id} key={item.id} onClick={() => { setUser(item); setPage(1); changed() }}><strong>{item.name || 'بدون نام'} · {label(item.status)}</strong><span dir="ltr">{item.email} · {item.mobile}</span><small dir="ltr">{item.id}</small></button>)}
+    {results.map(item => <button type="button" className={'system-user ' + (user?.id === item.id ? 'is-selected' : '')} aria-pressed={user?.id === item.id} key={item.id} onClick={() => { setUser(item); setPage(1); setNotice('') }}><strong>{item.name || 'بدون نام'} · {label(item.status)}</strong><span dir="ltr">{item.email} · {item.mobile}</span><small dir="ltr">{item.id}</small></button>)}
   </Card>{user ? <Card><h2>تعدیل کیف پول حساب</h2><p>{user.name} · <bdi>{user.email}</bdi></p><p>همهٔ مبالغ این فرم دقیقاً به ریال هستند. تعدیل بزرگ نیاز به بررسی درخواست قدیمی دارد؛ برداشت نباید پوشش تعهدات فعال را کم کند.</p>
-    <form className="form-stack" onSubmit={e => { e.preventDefault(); if (!wallet || !Number.isSafeInteger(value) || value <= 0) return
-      const payload = { userId: user.id, walletId, direction, amountRial: value, reason, reference, confirm: true }, requestKey = key.current
-      sensitive('wallet.adjust', payload, `${direction === 'credit' ? 'افزایش' : 'کاهش'} ${rial(value)} برای ${user.email}؛ کیف پول ${wallet.name} (${wallet.id})؛ موجودی فعلی ${rial(wallet.balanceRial)} و برآورد پس از عملیات ${rial(after)}. علت: ${reason}؛ پیگیری: ${reference}`, async proof => { const result = await post<Adjustment>('/finance/adjustments', { ...payload, proof }, requestKey); setNotice(result.status === 'completed' ? `عملیات ${result.id} ثبت شد؛ موجودی ${rial(result.afterRial!)}` : `درخواست ${result.id} در انتظار بررسی درخواست قدیمی است.`); history.refetch() }) }}>
-      {wallet && <p>{wallet.name} · {rial(wallet.balanceRial)} · <bdi>{wallet.id}</bdi></p>}
-      <Select label="نوع تعدیل" value={direction} onChange={e => { setDirection(e.target.value); changed() }}><option value="credit">افزایش موجودی</option><option value="debit">کاهش موجودی</option></Select>
-      <Input label="مبلغ دقیق (ریال)" inputMode="numeric" required value={amount} onChange={e => { setAmount(e.target.value); changed() }} /><Input label="علت و توضیح اجباری" minLength={10} maxLength={500} required value={reason} onChange={e => { setReason(e.target.value); changed() }} /><Input label="شناسهٔ پیگیری / تیکت" minLength={3} maxLength={120} required value={reference} onChange={e => { setReference(e.target.value); changed() }} />
-      {wallet && value > 0 ? <p>موجودی فعلی: {rial(wallet.balanceRial)} · برآورد پس از تعدیل: {rial(after)} · موجودی نهایی زیر قفل دیتابیس دوباره بررسی می‌شود.</p> : null}<Button type="submit" disabled={!wallet || !Number.isSafeInteger(value) || value <= 0 || after < 0}>بازبینی و تأیید تعدیل</Button>
-    </form></Card> : null}<p role="status">{notice}</p><LinkOrderRefund /><Card><h2>تاریخچه و درخواست‌های تأیید</h2>{history.error ? <p role="alert">{history.error}</p> : history.data?.items.map(item => <section className="system-record" key={item.id}><strong>{item.direction === 'credit' ? 'افزایش' : 'کاهش'} {rial(item.amountRial)} · {label(item.status)}</strong><p>{item.ownerName} · <bdi>{item.ownerEmail || item.userId}</bdi> · {item.walletName}</p><p>{item.reason} · پیگیری: {item.reference}</p><p dir="ltr">{item.id} · {item.walletId}</p><p>{date(item.createdAt)}{item.beforeRial !== null ? ` · ${rial(item.beforeRial)} ← ${rial(item.afterRial!)}` : ''}</p>
+    <WalletAdjustmentForm key={user.id} user={user} onSaved={(message, adjustment) => {
+      setNotice(message); history.refetch()
+      if (adjustment.status === 'completed' && adjustment.afterRial !== null) {
+        const update = (item: FinancialUser) => item.id !== adjustment.userId ? item : ({
+          ...item, wallets: item.wallets.map(wallet => wallet.id !== adjustment.walletId ? wallet : { ...wallet, balanceRial: adjustment.afterRial! }),
+        })
+        setUser(item => item && update(item))
+        setResults(items => items.map(update))
+      }
+    }} /></Card> : null}<p role="status">{notice}</p><LinkOrderRefund /><Card><h2>تاریخچه و درخواست‌های تأیید</h2>{history.error ? <p role="alert">{history.error}</p> : history.data?.items.map(item => <section className="system-record" key={item.id}><strong>{item.direction === 'credit' ? 'افزایش' : 'کاهش'} {rial(item.amountRial)} · {label(item.status)}</strong><p>{item.ownerName} · <bdi>{item.ownerEmail || item.userId}</bdi> · {item.walletName}</p><p>{item.reason} · پیگیری: {item.reference}</p><p dir="ltr">{item.id} · {item.walletId}</p><p>{date(item.createdAt)}{item.beforeRial !== null ? ` · ${rial(item.beforeRial)} ← ${rial(item.afterRial!)}` : ''}</p>
       {item.status === 'awaiting_approval' ? <Button variant="secondary" onClick={() => sensitive('wallet.approve', { id: item.id, confirm: true }, `بررسی درخواست قدیمی برای ${item.id}؛ ${rial(item.amountRial)}؛ کاربر ${item.ownerEmail || item.userId}؛ کیف پول ${item.walletName || ''} (${item.walletId})؛ ${item.reason}`, async proof => { await post(`/finance/adjustments/${item.id}/approve`, { confirm: true, proof }); history.refetch(); setNotice('تعدیل تکمیل شد.') })}>تکمیل درخواست قدیمی</Button> : null}</section>)}<Pagination page={page} pages={history.data?.pages ?? 0} setPage={setPage} /></Card></div>
 }
 

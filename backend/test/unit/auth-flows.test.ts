@@ -35,7 +35,9 @@ describe('authentication helpers', () => {
   })
 
   it('masks email destinations', () => {
-    expect(maskEmail('hamedsanaei@example.com')).toBe('ha*********@example.com')
+    expect(maskEmail('hamedsanaei@example.com')).toBe('ha***ei@example.com')
+    expect(maskEmail('abc@example.com')).toBe('a***c@example.com')
+    expect(maskEmail('a@example.com')).toBe('***@example.com')
   })
 
   it('generates, encrypts and verifies TOTP secrets', () => {

@@ -8,7 +8,7 @@ import {
   RefreshCw,
   ServerCog,
 } from 'lucide-react'
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button, LinkButton } from '../components/ui/Button'
 import { Card, SectionHeading } from '../components/ui/Card'
 import { FilterPanel } from '../components/ui/FilterPanel'
@@ -39,12 +39,14 @@ import { HetznerInventoryPanel } from '../admin/HetznerInventoryPanel'
 import { getIntegrationStatus } from '../lib/platformClient'
 import { useServerFleet } from '../hooks/useServerFleet'
 import { ServerTableRow } from '../components/servers/ServerPrimitives'
+import { ipReplacementLabels, PrimaryIpv4ListDialog } from '../components/servers/PrimaryIpv4ListDialog'
 import { serverLifecycleState, serverRowKey } from '../lib/serverLifecycle'
 import { normalizeSearchText } from '../../backend/src/contracts/search-text'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 type ResourceKind = 'server' | 'ip'
 const ipStatusLabels = { inactive: 'غیرفعال', active: 'فعال', reserved: 'رزرو شده' }
+const pendingReplacement = (status?: string | null) => ['pending', 'running', 'unknown', 'needs_reconciliation'].includes(status ?? '')
 
 function useInfrastructurePurchase(service: 'ips' | 'trafficPackages' | null) {
   const query = useApiQuery(() => service ? getInfrastructureCapabilities() : Promise.resolve(null), [service])
@@ -79,7 +81,16 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
   const integration = useApiQuery(getIntegrationStatus)
 
   const servers = useServerFleet(server)
-  const ips = useApiQuery(listIps, [kind])
+  const ips = useApiQuery(() => server ? Promise.resolve([]) : listIps(), [server])
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const replacementRow = ips.data?.find(item => item.id === replacing)
+  const refreshIps = ips.refetch
+  const pendingIpReplacement = ips.data?.some(item => pendingReplacement(item.primaryReplacement?.status))
+  useEffect(() => {
+    if (!pendingIpReplacement || ips.loading) return
+    const timer = window.setTimeout(refreshIps, document.visibilityState === 'hidden' ? 30_000 : 8_000)
+    return () => window.clearTimeout(timer)
+  }, [pendingIpReplacement, ips.loading, refreshIps])
   const active = server ? servers : ips
   const refreshServers = servers.refetch
   const searchRef = useRef<HTMLInputElement>(null)
@@ -193,13 +204,20 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
             />
           )
         ) : filteredIps.length ? (
-          <Table headers={['آی‌پی', 'نوع', 'وضعیت', 'سرور']}>
+          <Table headers={['آی‌پی', 'نوع', 'وضعیت', 'سرور', 'تعویض آی‌پی']}>
             {filteredIps.map((item) => (
               <tr key={item.id}>
                 <td><CopyableIp value={item.address} /></td>
                 <td><Badge tone="info">{item.version}</Badge></td>
                 <td><Badge>{ipStatusLabels[item.status] ?? 'نامشخص'}</Badge></td>
-                <td>{item.server ?? '—'}</td>
+                <td><bdi>{item.server ?? '—'}</bdi></td>
+                <td>{item.primaryReplacement && !item.primaryReplacement.unavailableReason ? <>
+                  <Button size="sm" variant="secondary" onClick={() => setReplacing(item.id)}>
+                    {pendingReplacement(item.primaryReplacement.status) ? 'پیگیری تعویض' : 'درخواست تغییر آی‌پی'}
+                  </Button>
+                  {item.primaryReplacement.status && <p role="status">{ipReplacementLabels[item.primaryReplacement.status]}</p>}
+                </> : <span>{item.primaryReplacement?.unavailableReason ?? (item.version === 'IPv6'
+                  ? 'این آدرس IPv4 اصلی نیست.' : 'تعویض از این مسیر در دسترس نیست.')}</span>}</td>
               </tr>
             ))}
           </Table>
@@ -213,6 +231,8 @@ function ResourceList({ kind }: { kind: ResourceKind }) {
           />
         )}
       </Card>
+      {replacementRow?.primaryReplacement && <PrimaryIpv4ListDialog key={replacementRow.id} row={replacementRow}
+        serverId={replacementRow.primaryReplacement.serverId} onClose={() => setReplacing(null)} onSubmitted={refreshIps} />}
       {managedId && <ServerManagement key={managedId} serverId={managedId} onClose={() => { setManagedId(null); refreshServers() }} />}
     </div>
   )

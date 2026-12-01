@@ -4,7 +4,7 @@ import type { DbOrTx } from '../../db/index.js'
 import { auditLogs, settings } from '../../db/schema.js'
 import { writeAudit } from '../audit/service.js'
 
-export const defaultPrimaryIpv4FeeRial = 1_500_000
+export const defaultPrimaryIpv4FeeRial = 150_000
 export const maxPrimaryIpv4FeeRial = 1_000_000_000
 const settingKey = (provider: string) => `primary_ipv4.fee.${provider}`
 export const lockPrimaryIpv4Fee = (tx: DbOrTx, provider: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${settingKey(provider)}, 0))`)

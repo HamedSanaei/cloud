@@ -2,9 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import { Power, TriangleAlert } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/FormControls'
+import { CopyableIp } from '../ui/CopyableIp'
 import { Modal } from '../ui/Modal'
 import { formatFaDateTime, formatToman } from '../../lib/format'
-import { acknowledgeServerPassword, actionLabels, claimServerPassword, type ManagementAction, type ServerDetail, type ServerOperation } from '../../lib/serverManagement'
+import { acknowledgeServerPassword, actionLabels, claimServerPassword, type ManagementAction, type PrimaryIpv4Quote, type ServerDetail, type ServerOperation } from '../../lib/serverManagement'
+
+export function PrimaryIpv4Summary({ quote, unavailableReason }: { quote: PrimaryIpv4Quote; unavailableReason?: string }) {
+  return <dl className="server-facts">
+    <div><dt>IPv4 فعلی</dt><dd><CopyableIp value={quote.currentIp} unavailableReason={unavailableReason} /></dd></div>
+    <div><dt>هزینهٔ یک‌باره</dt><dd>{formatToman(quote.feeRial / 10)}</dd></div>
+    <div><dt>کیف پول پرداخت سرور</dt><dd>{quote.walletName ? quote.walletName + ' · ' : ''}{formatToman(quote.balanceRial / 10)}</dd></div>
+  </dl>
+}
+
+export function PrimaryIpv4Warning() {
+  return <p className="server-notice">تعویض آدرس به خاموشی موقت نیاز دارد و ممکن است چند دقیقه یا بیشتر طول بکشد. پس از تغییر، تنظیمات SSH، DNS، فایروال، فهرست‌های مجاز و در صورت نیاز شبکهٔ سیستم‌عامل را به‌روز کنید. تعرفهٔ مستمر IPv4 هتزنر جدا از این هزینهٔ یک‌باره است. مبلغ هنگام ثبت کنار گذاشته می‌شود و در صورت شکست یا نتیجهٔ نامشخص بازمی‌گردد.</p>
+}
 
 export function ServerPowerActionButton({ action, disabled, onClick }: { action: ManagementAction; disabled: boolean; onClick: () => void }) {
   return <Button variant={action === 'power_off' || action === 'reset' ? 'danger' : 'secondary'} className="server-power-action" icon={<Power size={18} />} disabled={disabled} onClick={onClick}>{actionLabels[action]}</Button>

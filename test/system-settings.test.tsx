@@ -8,8 +8,12 @@ import { ToastProvider } from '../src/components/ui/Toast'
 import { checkoutFixture, serverId } from './fixtures.mjs'
 
 let requests: Array<{ path: string; method: string; body: Record<string, unknown>; key?: string }>, allowed = true, encryptionReady = true
+const profileId = 'fixture-wallet-owner'
+const walletId = 'fixture-target-wallet'
+let profileBalance: number
 beforeEach(() => {
   allowed = true; encryptionReady = true; requests = []
+  profileBalance = 5_000_000
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url, 'https://example.test').pathname.replace(/^\/api/, ''), method = init?.method || 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : {}
@@ -21,8 +25,17 @@ beforeEach(() => {
       taxPercent: '0', version: '2026-11-19T12:00:00.000Z', updatedBy: null, history: [] } }
     if (path === '/admin/settings/admin-roles') data = { data: [{ id: serverId, email: 'operator@example.test', role: 'admin' }] }
     if (path === '/admin/settings/renewal-alerts') data = { data: [] }
+    if (path === '/admin/console/users/' + profileId) data = { data: {
+      user: { id: profileId, role: 'user', status: 'active', email: 'identified@example.test', firstName: 'کاربر', lastName: 'آزمایشی' },
+      balanceToman: profileBalance / 10, wallets: [{ id: walletId, name: 'کیف پول اصلی', balanceRial: profileBalance }],
+      transactions: [], servers: [], orders: [],
+    } }
     if (path === '/admin/settings/authorize') data = { data: { proof: 'f07b9500-414e-4000-8000-000000000004' } }
     if (path === '/admin/settings/finance/adjustments' && method === 'POST') data = { data: { id: 'fixture-operation', status: 'completed', afterRial: 5500000 } }
+    if (path === '/admin/settings/finance/adjustments' && method === 'POST' && body.userId === profileId) {
+      profileBalance += Number(body.amountRial) * (body.direction === 'credit' ? 1 : -1)
+      data = { data: { id: 'fixture-profile-adjustment', status: 'completed', afterRial: profileBalance } }
+    }
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } })
   }))
 })
@@ -108,5 +121,23 @@ describe('store administration routes and explicit confirmations', () => {
     expect(screen.queryByText('جزئیات و کنترل بازیابی')).toBeNull()
     await waitFor(() => expect(requests.some(r => r.path === '/admin/settings/restores' && r.method === 'POST')).toBe(true))
     expect(screen.queryByLabelText('رمز عبور فعلی مدیر')).toBeNull()
+  })
+
+  it('adjusts the wallet for the user already open in the profile and refreshes it', async () => {
+    open('/admin/users/' + profileId)
+    const user = userEvent.setup()
+    for (const [direction, label] of [['credit', 'افزایش موجودی'], ['debit', 'کاهش موجودی']]) {
+      await user.click(await screen.findByRole('button', { name: label }))
+      expect(screen.getByText(/صاحب حساب/).textContent).toContain('identified@example.test')
+      await user.type(screen.getByLabelText('مبلغ دقیق (ریال)'), '۵۰۰۰۰۰')
+      await user.type(screen.getByLabelText('علت و توضیح اجباری'), 'اصلاح آزمایشی حساب کاربری')
+      await user.type(screen.getByLabelText('شناسهٔ پیگیری / تیکت'), 'TEST-PROFILE')
+      await user.click(screen.getByRole('button', { name: 'تأیید و ثبت تعدیل' }))
+      await screen.findByText(/عملیات fixture-profile-adjustment ثبت شد/)
+      expect(requests.filter(r => r.path === '/admin/settings/finance/adjustments').at(-1)?.body)
+        .toMatchObject({ userId: profileId, walletId, direction, amountRial: 500000 })
+    }
+    await waitFor(() => expect(requests.filter(r => r.path === '/admin/console/users/' + profileId)).toHaveLength(3))
+    expect(requests.some(r => r.path === '/admin/settings/finance/users')).toBe(false)
   })
 })

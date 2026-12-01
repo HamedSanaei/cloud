@@ -48,7 +48,7 @@ export function EmailCode({ start, submit, cancel, onToken, initialChallenge, on
     {selector?.(busy, challenge)}
     {(!challenge || now >= challenge.expires) && children}
     {challenge && <>
-      <p>کد به <bdi>{challenge.destination}</bdi> فرستاده شد. {now < challenge.expires ? `${Math.ceil((challenge.expires - now) / 1000).toLocaleString('fa-IR')} ثانیه تا پایان اعتبار` : 'اعتبار کد تمام شده است.'}</p>
+      <p>کد به <bdi dir="ltr">{challenge.destination}</bdi> فرستاده شد. {now < challenge.expires ? `${Math.ceil((challenge.expires - now) / 1000).toLocaleString('fa-IR')} ثانیه تا پایان اعتبار` : 'اعتبار کد تمام شده است.'}</p>
       {channel === 'email' && <EmailSpamHint />}
       <Input label={channel === 'email' ? 'کد تأیید ایمیل' : 'کد تأیید پیامکی'} inputMode="numeric" autoComplete="one-time-code" dir="ltr" maxLength={6} value={code}
         onChange={event => setCode(toAsciiDigits(event.target.value).replace(/\D/g, ''))} />
@@ -101,10 +101,10 @@ export function OperationCode({ intent, execute, close, confirmLabel }: {
     await execute(proof)
     token.current = undefined
   }}
-    cancel={cancel} onToken={saveToken} confirmLabel={confirmLabel} selector={busy => <Select label="روش دریافت کد" value={channel} disabled={busy}
+    cancel={cancel} onToken={saveToken} confirmLabel={confirmLabel} selector={busy => <Select label="روش دریافت کد" dir="rtl" value={channel} disabled={busy}
       onChange={event => setSelected(event.target.value as OperationChannel)}>
-      {contacts.data?.email && <option value="email">ارسال کد با ایمیل · {contacts.data.email}</option>}
-      {contacts.data?.sms && <option value="sms">ارسال کد با پیامک · {contacts.data.sms}</option>}
+      {contacts.data?.email && <option value="email">{'ارسال کد با ایمیل · \u2066' + contacts.data.email + '\u2069'}</option>}
+      {contacts.data?.sms && <option value="sms">{'ارسال کد با پیامک · \u2066' + contacts.data.sms + '\u2069'}</option>}
     </Select>} />
 }
 

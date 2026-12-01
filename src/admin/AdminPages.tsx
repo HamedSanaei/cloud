@@ -14,6 +14,7 @@ import { WalletLedgerAmountCells, WalletLedgerDescription } from '../components/
 import { emptyAmount, movementAmounts, movementHeaders, transactionStatus } from '../lib/walletHistory'
 import { isSuperAdmin } from '../../backend/src/contracts/account-role'
 import { CustomerActivityPanel } from './CustomerActivity'
+import { ProfileWalletActions } from './SystemSettings'
 
 const dateLabel = (value?: string | null) => {
   if (!value) return '—'
@@ -340,11 +341,17 @@ export function AdminUserPage() {
     <Heading title="پروفایل کاربر" subtitle="مشاهده اطلاعات حساب، کیف پول و سرورهای متعلق به کاربر"
       actions={<ReturnLink to="/admin/users">بازگشت به کاربران</ReturnLink>} />
     {actionResult && <p role="status">{actionResult}</p>}
-    <State loading={result.loading} error={result.error} empty={!info} retry={result.refetch}>
+    {info && result.error && <div className="admin-state admin-state--error" role="alert">
+      <span>{result.error}</span><button type="button" onClick={result.refetch}>تلاش دوباره</button>
+    </div>}
+    <State loading={result.loading && !info} error={info ? null : result.error} empty={!info} retry={result.refetch}>
       {info ? <div className="admin-detail-grid">
         <div className="admin-detail-content">
           <Panel title="کیف پول">
             <div className="admin-wallet-total"><span>موجودی</span><strong>{formatToman(info.balanceToman)}</strong></div>
+            {isSuperAdmin(user) && <ProfileWalletActions key={id}
+              user={{ id, name: userName(info.user), email: info.user.email, wallets: info.wallets }}
+              onRefresh={result.refetch} />}
           </Panel>
           {info.user.role === 'user' && <CustomerActivityPanel key={id} userId={id} canReadFinance={isSuperAdmin(user)} />}
           <Panel title="تراکنش‌های اخیر">

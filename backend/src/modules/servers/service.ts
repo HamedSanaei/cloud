@@ -1,6 +1,6 @@
 import { confirmedNoCreditStop } from '../notifications/sms-events.js'
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { DbClient, DbOrTx } from '../../db/index.js'
 import { providerOperations, servers, subscriptions, users } from '../../db/schema.js'
 import { ConflictError, NotFoundError } from '../../lib/errors.js'
@@ -64,15 +64,31 @@ export async function listServersForUser(db: DbClient, userId: string, opts: { l
   })
 }
 
-export async function listServerAddresses(db: DbClient, userId: string) {
+export async function listServerAddresses(db: DbOrTx, userId: string, includeReplacement = false) {
   const rows = await db.query.servers.findMany({
-    columns: { id: true, ipv4: true, ipv6: true, hostname: true, providerLocation: true, status: true },
+    columns: { id: true, ipv4: true, ipv6: true, hostname: true, providerLocation: true, status: true,
+      provider: true, providerServerId: true, terminatedAt: true, terminationState: true },
     where: (t, { and, eq, inArray }) => and(eq(t.userId, userId), inArray(t.status, ['active', 'suspended'])),
     orderBy: (t, { desc }) => [desc(t.createdAt), desc(t.id)],
   })
+  const eligibleIds = rows.filter(row => row.provider === 'hetzner' && row.ipv4).map(row => row.id)
+  const latest = includeReplacement && eligibleIds.length
+    ? await db.selectDistinctOn([providerOperations.referenceId], {
+      serverId: providerOperations.referenceId, status: providerOperations.status,
+    }).from(providerOperations).where(and(eq(providerOperations.kind, 'server_management'),
+      eq(providerOperations.action, 'replace_primary_ipv4'), inArray(providerOperations.referenceId, eligibleIds)))
+      .orderBy(providerOperations.referenceId, desc(providerOperations.createdAt), desc(providerOperations.id))
+    : []
+  const status = new Map(latest.map(operation => [operation.serverId, operation.status]))
   return rows.flatMap(row => ([['IPv4', row.ipv4], ['IPv6', row.ipv6]] as const).flatMap(([version, address]) => address ? [{
     id: `${row.id}:${version}`, address, version, status: row.status === 'active' ? 'active' : 'inactive',
     server: row.hostname, datacenter: row.providerLocation,
+    ...(includeReplacement && version === 'IPv4' ? { primaryReplacement: {
+      serverId: row.id, status: status.get(row.id) ?? null,
+      unavailableReason: row.provider !== 'hetzner' ? 'ارائه‌دهنده از تعویض IPv4 اصلی پشتیبانی نمی‌کند.'
+        : !row.providerServerId || row.terminatedAt || row.terminationState && row.terminationState !== 'delete_failed'
+          ? 'وضعیت فعلی سرور اجازهٔ تعویض IPv4 را نمی‌دهد.' : null,
+    } } : {}),
   }] : []))
 }
 
