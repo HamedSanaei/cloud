@@ -6,6 +6,8 @@ import { useApiQuery } from '../hooks/useApiQuery'
 import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { Input, Select } from '../components/ui/FormControls'
+import { Badge } from '../components/ui/Table'
+import { Card } from '../components/ui/Card'
 import { formatFaDateTime } from '../lib/format'
 import { isTicketWaiting, ticketStatusLabel } from '../lib/tickets'
 
@@ -39,13 +41,6 @@ export function AdminTickets() {
     }, 15_000)
     return () => window.clearInterval(timer)
   }, [selectedId, refreshDetail])
-  const groups = new Map<string, NonNullable<typeof tickets.data>['items']>()
-  for (const ticket of tickets.data?.items ?? []) {
-    const key = ticket.ownerId || ticket.ownerEmail || ticket.id
-    const group = groups.get(key)
-    if (group) group.push(ticket)
-    else groups.set(key, [ticket])
-  }
   async function act(close = false) {
     if (!current || lock.current) return
     lock.current = true
@@ -60,18 +55,34 @@ export function AdminTickets() {
   }
 
   return <div className="page-stack"><h1>تیکت‌های پشتیبانی</h1>
-    <Button onClick={() => setCreating(true)}>تیکت جدید برای مشتری</Button>
-    <Select label="وضعیت تیکت" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}><option value="">همه</option><option value="pending">در انتظار</option><option value="review">در حال بررسی</option><option value="answered">پاسخ داده شده</option><option value="closed">بسته شده</option></Select>
-    {tickets.loading ? <p role="status">در حال دریافت…</p> : tickets.error ? <p role="alert">دریافت تیکت‌ها ناموفق بود.</p> : [...groups].map(([ownerId, group]) => <section className="card form-stack" key={ownerId}>
-      <h2><bdi>{group[0].ownerEmail || ('حساب ' + ownerId.slice(0, 8))}</bdi></h2>
-      {group.map(ticket => <article className={`info-box${isTicketWaiting(ticket.status) ? ' ticket-waiting-row' : ''}`} key={ticket.id}>
-      <h3>{ticket.title}</h3>
-      <p>{isTicketWaiting(ticket.status) ? <span className="ticket-waiting-label">منتظر پاسخ پشتیبانی</span> : ticketStatusLabel(ticket.status)}</p>
-      {ticket.preview && <p style={{ overflowWrap: 'anywhere' }}>{ticket.preview}</p>}
-      <p>سرور مربوطه: {ticket.relatedServer?.name ?? 'بدون سرور مرتبط'}</p>
-      <Button variant="secondary" onClick={() => { setSelected(ticket); setReply(''); setError('') }}>باز کردن تیکت</Button>
-      </article>)}
-    </section>)}
+    <div className="admin-ticket-toolbar">
+      <Button onClick={() => setCreating(true)}>تیکت جدید برای مشتری</Button>
+      <Select label="وضعیت تیکت" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}>
+        <option value="">همه</option><option value="pending">در انتظار پاسخ</option><option value="review">در حال بررسی</option>
+        <option value="answered">پاسخ داده شده</option><option value="closed">بسته شده</option>
+      </Select>
+    </div>
+    {tickets.loading ? <p role="status">در حال دریافت…</p> : tickets.error ? <p role="alert">دریافت تیکت‌ها ناموفق بود.</p> : <div className="admin-ticket-list">
+      {tickets.data?.items.map(ticket => {
+        const waiting = isTicketWaiting(ticket.status)
+        return <Card className="admin-ticket-row" key={ticket.id}>
+          <div className="admin-ticket-row__body">
+            <div className="admin-ticket-row__heading">
+              <h2><bdi>{ticket.title}</bdi></h2>
+              <Badge tone={waiting ? 'warning' : ticket.status === 'answered' ? 'success' : 'neutral'}>
+                {waiting ? 'منتظر پاسخ پشتیبانی' : ticketStatusLabel(ticket.status)}
+              </Badge>
+            </div>
+            <dl className="admin-ticket-row__meta">
+              <div><dt>مشتری</dt><dd>{ticket.ownerEmail ? <bdi dir="ltr">{ticket.ownerEmail}</bdi> : <bdi>{ticket.ownerId}</bdi>}</dd></div>
+              <div><dt>سرور</dt><dd><bdi>{ticket.relatedServer?.name ?? 'بدون سرور مرتبط'}</bdi></dd></div>
+            </dl>
+            {ticket.preview && <p className="admin-ticket-row__preview" dir="auto">{ticket.preview}</p>}
+          </div>
+          <Button className="admin-ticket-row__open" variant="secondary" onClick={() => { setSelected(ticket); setReply(''); setError('') }}>باز کردن تیکت</Button>
+        </Card>
+      })}
+    </div>}
     {!tickets.loading && tickets.data?.total === 0 && <p>تیکتی یافت نشد.</p>}
     <div className="wizard-card__footer"><Button disabled={page <= 1} onClick={() => setPage(p => p - 1)}>قبلی</Button><Button disabled={!tickets.data || page >= tickets.data.pages} onClick={() => setPage(p => p + 1)}>بعدی</Button></div>
     <Modal open={!!selectedId} className="admin-ticket-dialog" trapFocus title={current?.title || 'جزئیات تیکت'} onClose={() => { if (!busy) setSelected(null) }}>

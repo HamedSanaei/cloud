@@ -1,6 +1,7 @@
 import { and, count, eq, inArray } from 'drizzle-orm'
 import { notifications, servers } from '../../db/schema.js'
 import type { DbOrTx } from '../../db/index.js'
+import { enqueueBillingEmail } from './billing-email.js'
 
 type Notice = Pick<typeof notifications.$inferInsert, 'userId' | 'title' | 'body' | 'href' | 'createdAt'> & {
   eventKey: string
@@ -42,7 +43,7 @@ const confirmedTitles: Record<string, string> = {
 }
 
 export async function notifyServerOperation(db: DbOrTx, server: typeof servers.$inferSelect,
-  operation: { id: string; action: string | null }, result: 'succeeded' | 'failed' | 'unknown') {
+  operation: { id: string; action: string | null; requestMetadata?: unknown }, result: 'succeeded' | 'failed' | 'unknown') {
   const action = operation.action ?? ''
   const subject = `عملیات ${actionLabels[action] ?? 'مدیریت'} سرور «${server.hostname}»`
   await publishNotification(db, {
@@ -56,4 +57,10 @@ export async function notifyServerOperation(db: DbOrTx, server: typeof servers.$
       : result === 'failed' ? `${subject} انجام نشد. جزئیات را در بخش سرورها بررسی کنید.`
         : `نتیجه ${subject} هنوز تأیید نشده است. وضعیت را دوباره بررسی کنید.`,
   })
+  const reason = (operation.requestMetadata as { reason?: unknown } | null)?.reason
+  if (result === 'succeeded' && action === 'power_off' && reason === 'low_balance') {
+    await enqueueBillingEmail(db, server.userId, `no-credit-stop:${operation.id}`,
+      `سرور «${server.hostname}» به‌دلیل کمبود اعتبار خاموش شد`,
+      `ارائه‌دهنده خاموشی سرور ساعتی «${server.hostname}» را تأیید کرد. موجودی کیف پول پرداخت برای ادامهٔ فعالیت کافی نبود. برای روشن کردن دوبارهٔ سرور، ابتدا کیف پول را شارژ کنید.`)
+  }
 }

@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { enqueueSms } from '../notifications/sms.js'
+import { enqueueBillingEmail } from '../notifications/billing-email.js'
 import { fundingPrice } from '../pricing/renewal.js'
-import { and, eq, inArray, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lte, notInArray, or } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/index.js'
 import { orders, providerOperations, servers, subscriptions, users, wallets } from '../../db/schema.js'
 import { InsufficientFundsError } from '../../lib/errors.js'
@@ -19,6 +21,7 @@ export interface HourlyMember {
 
 export interface FundingGroup {
   walletId: string | null
+  lowBalanceEmailEpisodeId?: string | null
   balanceRial: number
   members: HourlyMember[]
   runningCostRial: number
@@ -73,7 +76,8 @@ export async function loadFundingFleet(db: DbOrTx, userId: string, lockWallets =
     const key = walletId ?? 'missing'
     let group = groups.get(key)
     if (!group) {
-      group = { walletId, balanceRial: wallet?.balanceRial ?? 0, members: [], runningCostRial: 0, activeCostRial: 0 }
+      group = { walletId, lowBalanceEmailEpisodeId: wallet?.lowBalanceEmailEpisodeId, balanceRial: wallet?.balanceRial ?? 0,
+        members: [], runningCostRial: 0, activeCostRial: 0 }
       groups.set(key, group)
     }
     const starting = operations.some((operation) => operation.referenceId === row.server.id && operation.action === 'power_on')
@@ -123,10 +127,11 @@ export async function assertPowerOnFunding(db: DbOrTx, server: ServerRecord): Pr
 
 /** The caller holds the user lock and commits the warning with its cooldown. */
 export async function warnLowBalance(db: DbOrTx, userId: string, fleet: FundingFleet, now: Date): Promise<boolean> {
+  const endangered = forecastFunding(fleet, now)
+  await queueLowBalanceEmails(db, userId, fleet.groups, endangered, now)
   const cooldown = new Date(now.getTime() - 6 * 60 * 60 * 1000)
   const user = await db.query.users.findFirst({ where: (t) => eq(t.id, userId), columns: { lowBalanceWarnedAt: true } })
   if (!user || (user.lowBalanceWarnedAt && user.lowBalanceWarnedAt > cooldown)) return false
-  const endangered = forecastFunding(fleet, now)
   if (!endangered.length) return false
   const [claimed] = await db.update(users).set({ lowBalanceWarnedAt: now }).where(and(
     eq(users.id, userId),
@@ -147,6 +152,33 @@ export async function warnLowBalance(db: DbOrTx, userId: string, fleet: FundingF
   return true
 }
 
+async function queueLowBalanceEmails(db: DbOrTx, userId: string, groups: FundingGroup[], forecast: ReturnType<typeof forecastFunding>, now: Date) {
+  const byWallet = new Map(forecast.map(item => [item.walletId, item]))
+  const atRisk: string[] = []
+  for (const group of groups) {
+    const walletId = group.walletId
+    const shortage = walletId && byWallet.get(walletId)
+    const names = group.members.filter(({ server, subscription }) => server.status === 'active' && renewable(subscription))
+      .map(({ server }) => server.hostname)
+    if (!walletId || !shortage || !names.length) continue
+
+    atRisk.push(walletId)
+    let episode = group.lowBalanceEmailEpisodeId
+    if (!episode) {
+      episode = randomUUID()
+      await db.update(wallets).set({ lowBalanceEmailEpisodeId: episode }).where(eq(wallets.id, walletId))
+    }
+    const minutes = Math.max(0, Math.floor((shortage.shortageAt - now.getTime()) / 60_000))
+    const days = minutes < 24 * 60 ? 1 : minutes < 48 * 60 ? 2 : 3
+    const format = (value: number) => value.toLocaleString('fa-IR')
+    await enqueueBillingEmail(db, userId, `low-balance:${walletId}:${episode}:${days}`,
+      `هشدار اعتبار سرورهای ساعتی: کمتر از ${format(days)} روز تا کمبود موجودی`,
+      `اعتبار کیف پول پرداخت سرورهای ${names.join('، ')} تا حدود ${format(Math.floor(minutes / 60))} ساعت و ${format(minutes % 60)} دقیقهٔ دیگر کافی خواهد بود. برای تأمین هزینه‌های ۷۲ ساعت آینده، پیشنهاد می‌کنیم کیف پول را حداقل ${format(Math.ceil(shortage.topUpRial / 10))} تومان شارژ کنید.`)
+  }
+  await db.update(wallets).set({ lowBalanceEmailEpisodeId: null }).where(and(eq(wallets.userId, userId),
+    isNull(wallets.mergedInto), isNotNull(wallets.lowBalanceEmailEpisodeId), atRisk.length ? notInArray(wallets.id, atRisk) : undefined))
+}
+
 /** Replay actual renewal dates, including prepaid days/months and the hourly safety reserve. */
 function forecastFunding(fleet: FundingFleet, now: Date) {
   const horizon = now.getTime() + 72 * 60 * 60 * 1000
@@ -163,8 +195,8 @@ function forecastFunding(fleet: FundingFleet, now: Date) {
     }
     wallet.members.push(member)
   }
-  const endangered: Array<{ shortageAt: number; topUpRial: number; names: string[] }> = []
-  for (const wallet of wallets.values()) {
+  const endangered: Array<{ walletId: string; shortageAt: number; topUpRial: number; names: string[] }> = []
+  for (const [walletId, wallet] of wallets) {
     const active = wallet.members.filter((member) => member.server.status === 'active' && renewable(member.subscription))
     const events: Array<{ at: number; priceRial: number }> = []
     let requiredRial = wallet.reserveRial
@@ -184,7 +216,7 @@ function forecastFunding(fleet: FundingFleet, now: Date) {
       remaining -= event.priceRial
       if (remaining < wallet.reserveRial) { shortageAt = Math.min(shortageAt, event.at); break }
     }
-    if (shortageAt < horizon) endangered.push({ shortageAt, topUpRial: requiredRial - wallet.balanceRial, names: active.map((member) => member.server.hostname) })
+    if (shortageAt < horizon) endangered.push({ walletId, shortageAt, topUpRial: requiredRial - wallet.balanceRial, names: active.map((member) => member.server.hostname) })
   }
   return endangered
 }

@@ -4,10 +4,12 @@ import type { FastifyInstance } from 'fastify'
 import { eq, inArray } from 'drizzle-orm'
 import { buildApp } from '../../src/app.js'
 import * as config from '../../src/config.js'
-import { chargeRequests, customerActivity, orders, servers, ticketReplyEmails, users, walletTransactions } from '../../src/db/schema.js'
+import { chargeRequests, customerActivity, orders, servers, smsOutbox, ticketReplyEmails, users, walletTransactions } from '../../src/db/schema.js'
 import { createSession, registerUser } from '../../src/modules/auth/service.js'
 import { ensureDefaultWallet } from '../../src/modules/wallets/service.js'
-import { dispatchTicketReplyEmails } from '../../src/modules/tickets/email.js'
+import { dispatchTicketReplyEmails, ticketReplyMessage } from '../../src/modules/tickets/email.js'
+import { dispatchSms, smsPreference, updateSmsPreference } from '../../src/modules/notifications/sms.js'
+import { ProviderRetryableError } from '../../src/lib/errors.js'
 import { dbAvailable, getTestContext, testLogger, truncateAll } from '../helpers.js'
 
 const merchant = '11111111-1111-4111-8111-111111111111' // Synthetic, never sent to a real gateway.
@@ -323,5 +325,50 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
     const historical = (await app.inject({ url: `/api/tickets/${id}`, headers: a.headers })).json().data
     expect(historical.serverId).toBeNull(); expect(historical.relatedServer.name).toBe(server.hostname)
     expect((await app.inject({ method: 'POST', url: '/api/tickets', headers: a.headers, payload: ticket })).statusCode).toBe(404)
+  })
+
+  it('delivers the email while a verified ticket SMS retries without repeating the email', async () => {
+    const owner = await account(), admin = await account(true)
+    const mobile = '+989122000001'
+    await ctx.db.update(users).set({ emailVerifiedAt: new Date(), mobile, mobileVerifiedAt: new Date() }).where(eq(users.id, owner.user.id))
+    const c = config.getConfig()
+    const previous = { AUTH_DELIVERY_MODE: c.AUTH_DELIVERY_MODE, PARSGREEN_SIGNATURE: c.PARSGREEN_SIGNATURE, PARSGREEN_FROM: c.PARSGREEN_FROM }
+    const preference = await smsPreference(ctx.db, 'ticketReplied')
+    Object.assign(c, { AUTH_DELIVERY_MODE: 'live', PARSGREEN_SIGNATURE: 'fixture-signature', PARSGREEN_FROM: '100000001' })
+    await updateSmsPreference(ctx.db, admin.user.id, 'ticketReplied', true, preference.version)
+    try {
+      const ticket = await app.inject({ method: 'POST', url: '/api/tickets', headers: owner.headers,
+        payload: { department: 'technical', title: 'کانال‌های اعلان', description: 'آزمون تحویل با دادهٔ ساختگی' } })
+      expect(ticket.statusCode, ticket.body).toBe(200)
+      const ticketId = ticket.json().data.id
+      const request = { method: 'POST' as const, url: `/api/admin/console/tickets/${ticketId}/action`, headers: admin.headers,
+        payload: { requestId: randomUUID(), reply: 'متن خصوصی پاسخ آزمایشی' } }
+      expect((await app.inject(request)).statusCode).toBe(200)
+      expect((await app.inject(request)).statusCode).toBe(200)
+      const conversation = await app.inject({ url: `/api/tickets/${ticketId}`, headers: owner.headers })
+      const replyId = conversation.json().data.replies.at(-1).id
+      const mail = vi.fn(async (_to: string, _ticket: string, _reply: string) => 'accepted' as const)
+      const sms = vi.fn<NonNullable<Parameters<typeof dispatchSms>[1]>>()
+        .mockRejectedValueOnce(new ProviderRetryableError('Fixture known rejection')).mockResolvedValue({})
+      await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), dispatchSms(ctx.db, sms)])
+      expect(mail).toHaveBeenCalledExactlyOnceWith(owner.user.email, ticketId, replyId)
+      expect(sms).toHaveBeenCalledTimes(1)
+      const smsEvent = `ticket-reply:${replyId}`
+      await ctx.db.update(smsOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(smsOutbox.eventId, smsEvent))
+      await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), dispatchSms(ctx.db, sms)])
+      expect(mail).toHaveBeenCalledTimes(1)
+      expect(sms).toHaveBeenCalledTimes(2)
+      expect(await ctx.db.query.smsOutbox.findMany({ where: t => eq(t.eventId, smsEvent) }))
+        .toEqual([expect.objectContaining({ status: 'accepted', attempts: 2 })])
+      const message = ticketReplyMessage('https://example.test', ticketId, replyId)
+      const url = `https://example.test/tickets?ticket=${ticketId}`
+      expect(message.text).toContain(url)
+      expect(message.html.split(`href="${url}"`)).toHaveLength(3)
+      expect(message.html).not.toContain(request.payload.reply)
+      expect(message.text).not.toContain(request.payload.reply)
+    } finally {
+      await updateSmsPreference(ctx.db, admin.user.id, 'ticketReplied', preference.enabled, preference.version + 1)
+      Object.assign(c, previous)
+    }
   })
 })

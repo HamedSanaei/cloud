@@ -10,7 +10,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { LoadingState, QueryError } from '../components/ui/States'
 import { useToast } from '../components/ui/Toast'
 import { LifecycleBadge, ServerResourceMetricCard } from '../components/servers/ServerPrimitives'
-import { DestructiveConfirmation, OneTimePassword, ServerBillingTerminationState, ServerOperationStatus, ServerPowerActionButton, type ProtectionChange } from '../components/servers/ServerManagementControls'
+import { DestructiveConfirmation, OneTimePassword, PrimaryIpv4Summary, PrimaryIpv4Warning, ServerBillingTerminationState, ServerOperationStatus, ServerPowerActionButton, type ProtectionChange } from '../components/servers/ServerManagementControls'
 import { ServerConsole } from '../components/servers/ServerConsole'
 import { OperationEmail } from '../components/EmailConfirmation'
 import type { EmailProof } from '../lib/operationEmail'
@@ -242,13 +242,6 @@ export function ServerDetailsPage() {
       operationId={resetReceipt.operation.id} onClose={() => { setResetReceipt(null); refresh() }} />}
     {secretOperation && <OneTimePassword server={server} operationId={secretOperation} onClose={() => { setSecretOperation(null); refresh() }} />}
   </div>
-}
-function PrimaryIpv4Summary({ quote, unavailableReason }: { quote: PrimaryIpv4Quote; unavailableReason?: string }) {
-  return <dl className="server-facts"><div><dt>IPv4 فعلی</dt><dd><CopyableIp value={quote.currentIp} unavailableReason={unavailableReason} /></dd></div>
-    <div><dt>هزینهٔ یک‌باره</dt><dd>{amount(quote.feeRial)}</dd></div><div><dt>موجودی کیف پول پرداخت سرور</dt><dd>{amount(quote.balanceRial)}</dd></div></dl>
-}
-function PrimaryIpv4Warning() {
-  return <p className="server-notice">تعویض آدرس به خاموشی موقت نیاز دارد و ممکن است چند دقیقه یا بیشتر طول بکشد. پس از تغییر، تنظیمات SSH، DNS، فایروال، فهرست‌های مجاز و در صورت نیاز شبکهٔ سیستم‌عامل را به‌روز کنید. تعرفهٔ مستمر IPv4 هتزنر جدا از این هزینهٔ یک‌باره است. مبلغ هنگام ثبت کنار گذاشته می‌شود و در صورت شکست یا نتیجهٔ نامشخص بازمی‌گردد.</p>
 }
 function ServerOverview({ server }: { server: ServerDetail }) {
   const f = server.facts, b = server.billing

@@ -1,3 +1,4 @@
+import { maskEmail, maskMobile } from '../../backend/src/contracts/masked-contact'
 import { AccountPasswordSettings } from '../components/AccountPasswordSettings'
 import { Clock3, Laptop, LogOut, MapPin, Save, ShieldCheck, UserRound, UserRoundCheck } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -27,6 +28,16 @@ function savedEmailCheck(key: string | undefined): { address: string; challenge:
     if (typeof pending?.address === 'string' && typeof pending.challenge?.token === 'string' && pending.challenge.expires > Date.now()) return pending
     sessionStorage.removeItem(key)
   } catch { /* Storage is optional. */ }
+}
+
+function ProfileContact({ label, value, kind }: { label: string; value: string; kind: 'email' | 'mobile' }) {
+  const [revealed, setRevealed] = useState(false)
+  const mask = kind === 'email' ? maskEmail : maskMobile
+  return <div className="profile-contact">
+    <Input label={label} dir="ltr" value={value && !revealed ? mask(value) : value} readOnly />
+    {value && <Button type="button" size="sm" variant="secondary" aria-label={revealed ? 'پنهان کردن ' + label : 'نمایش کامل ' + label}
+      onClick={() => setRevealed(open => !open)}>{revealed ? 'پنهان کردن' : 'نمایش کامل'}</Button>}
+  </div>
 }
 
 export function ProfilePage() {
@@ -136,7 +147,7 @@ export function ProfilePage() {
               <Input label="نام خانوادگی" hint="حداکثر ۱۰۰ نویسه" maxLength={100} error={nameErrors.lastName} placeholder="نام خانوادگی خود را وارد کنید" value={lastName}
                 onChange={event => { setLastName(event.target.value); setNameErrors(current => ({ ...current, lastName: undefined })) }} />
               <div className="form-stack">
-                <Input label="شماره همراه" type="tel" dir="ltr" value={mobile} readOnly />
+                <ProfileContact key={mobile} label="شماره همراه" kind="mobile" value={mobile} />
                 <p role="status">{profile.data?.mobileVerified ? 'شمارهٔ همراه تأیید شده است.' : mobile ? 'شمارهٔ همراه هنوز تأیید نشده است.' : 'شمارهٔ همراه ثبت نشده است.'}</p>
                 <Button type="button" variant="secondary" disabled={!profile.data} onClick={() => {
                   if (!pendingPhone || pendingPhone.expires <= Date.now()) { setPendingPhone(undefined); setPhoneDraft(profile.data?.mobileVerified ? '' : mobile) }
@@ -148,13 +159,15 @@ export function ProfilePage() {
                 <Button variant="secondary" size="sm" type="button" disabled={verifying} onClick={verify}>{verifying ? 'در حال بررسی...' : 'احراز هویت'}</Button>
               </div>
               <div className="form-stack">
-                <Input label={changingEmail ? 'ایمیل جدید' : 'ایمیل'} type="email" placeholder="example@email.com" value={email} readOnly={profile.data?.emailVerified && !changingEmail}
-                  onChange={(event) => setEmail(event.target.value)} />
+                {!changingEmail && profile.data?.email
+                  ? <ProfileContact key={profile.data.email} label="ایمیل" kind="email" value={profile.data.email} />
+                  : <Input label={changingEmail ? 'ایمیل جدید' : 'ایمیل'} type="email" dir="ltr" placeholder="example@email.com" value={email}
+                    onChange={event => setEmail(event.target.value)} />}
                 <p role="status">{pendingCheck ? 'ایمیل در انتظار تأیید است.' : profile.data?.emailVerified ? 'ایمیل تأیید شده است.' : 'ایمیل تأیید نشده است.'}</p>
-                {profile.data?.emailVerified && !changingEmail
-                  ? <Button type="button" variant="secondary" onClick={() => { setChangingEmail(true); setEmail('') }}>تغییر ایمیل</Button>
-                  : <Button type="button" variant="secondary" disabled={!email.includes('@')}
-                    onClick={() => setEmailToVerify(email.trim())}>تأیید ایمیل حساب</Button>}
+                {profile.data?.email && !changingEmail && <Button type="button" variant="secondary"
+                  onClick={() => { setChangingEmail(true); setEmail('') }}>تغییر ایمیل</Button>}
+                {(!profile.data?.emailVerified || changingEmail) && <Button type="button" variant="secondary" disabled={!email.includes('@')}
+                  onClick={() => setEmailToVerify(email.trim())}>تأیید ایمیل حساب</Button>}
               </div>
             </div>
           </Card>

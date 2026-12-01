@@ -47,7 +47,7 @@ export async function quotePrimaryIpv4(db: DbClient, server: IpServer, view: Pro
     : blocked ? 'ابتدا وضعیت سرور یا عملیات قبلی را بررسی کنید.'
       : !baseline ? 'آدرس IPv4 اصلی باید در همین پروژه متصل، قابل آزادسازی و بدون حفاظت حذف یا DNS معکوس سفارشی باشد.'
         : needsTopUp ? 'موجودی کیف پول برای هزینهٔ تعویض و اعتبار لازم جهت روشن‌ماندن سرور کافی نیست.' : null
-  return { ...price, currentIp: blocked ? server.ipv4 : view?.ipv4 ?? server.ipv4, balanceRial: wallet?.balanceRial ?? 0,
+  return { ...price, currentIp: blocked ? server.ipv4 : view?.ipv4 ?? server.ipv4, balanceRial: wallet?.balanceRial ?? 0, walletName: wallet?.name ?? null,
     reason, needsTopUp }
 }
 

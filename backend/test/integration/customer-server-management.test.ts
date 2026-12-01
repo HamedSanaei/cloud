@@ -14,6 +14,9 @@ import { syncProviderCatalog, enableAllOffersForSale, findOfferByProductAndLocat
 import { euroMarketSource, setFxRate } from '../../src/modules/pricing/service.js'
 import { handleProvision, handleReconcile, handleRenewalSweep, handleServerAction, handleServerSync } from '../../src/modules/provisioning/handlers.js'
 import { idempotencyKeys, providerOperations, serverActivationEmails, servers, serverSecrets, settings, subscriptions, users, wallets } from '../../src/db/schema.js'
+import { loadFundingFleet, warnLowBalance } from '../../src/modules/billing/funding.js'
+import { dispatchBillingEmails } from '../../src/modules/notifications/billing-email.js'
+import { createServerActionOperation } from '../../src/modules/servers/service.js'
 import { activationEmail, dispatchServerActivationEmails } from '../../src/modules/servers/activation-email.js'
 import { dbAvailable, getTestContext, testLogger, truncateAll } from '../helpers.js'
 import type { ManagementAction } from '../../src/modules/providers/customer.interface.js'
@@ -253,11 +256,16 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
 
   it('locks a verified server, accepts concurrent retries once, and settles the accepted fee after provider confirmation', async () => {
     const p = await ipServer(), quote = await ipQuote(p), key = randomUUID()
-    expect(quote).toMatchObject({ currentIp: '192.0.2.10', feeRial: 1500000, reason: null })
+    expect(quote).toMatchObject({ currentIp: '192.0.2.10', feeRial: 150000, walletName: p.wallet.name, reason: null })
+    const ipList = async () => (await app.inject({ url: '/api/ips', headers: p.headers, remoteAddress: p.remoteAddress })).json().data
+    expect(await ipList()).toContainEqual(expect.objectContaining({ address: '192.0.2.10',
+      primaryReplacement: { serverId: p.server.id, status: null, unavailableReason: null } }))
     const responses = await Promise.all([requestIp(p, quote, key), requestIp(p, quote, key)])
     expect(responses.map(response => response.statusCode)).toEqual([202, 202])
     const id = responses[0].json().data.id
     expect(responses[1].json().data.id).toBe(id)
+    expect(await ipList()).toContainEqual(expect.objectContaining({
+      primaryReplacement: { serverId: p.server.id, status: 'pending', unavailableReason: null } }))
     expect((await requestIp(p, quote)).statusCode).toBe(409)
     const blocked = await requestAction(p, 'delete')
     expect(blocked.statusCode).toBe(409)
@@ -271,7 +279,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
       expect((await app.inject({ method: 'POST', url: pricing, headers, payload: { confirm: true, feeRial: 0 } })).statusCode).toBe(422)
       expect((await app.inject({ method: 'POST', url: pricing, headers, payload: { confirm: true, feeRial: 2000000 } })).statusCode).toBe(200)
       const result = (await app.inject({ url: pricing, headers })).json().data
-      expect(result).toMatchObject({ feeRial: 2000000, history: [{ actorId: admin.id, metadata: { previousRial: 1500000, feeRial: 2000000 } }] })
+      expect(result).toMatchObject({ feeRial: 2000000, history: [{ actorId: admin.id, metadata: { previousRial: 150000, feeRial: 2000000 } }] })
       const before = calls.length
       const operation = await driveIp(p, id, 'succeeded')
       const updates = calls.slice(before).filter(call => call.method !== 'GET')
@@ -279,9 +287,11 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
       expect(updates.map(call => call.path)).toEqual([`/servers/${p.providerId}/actions/shutdown`, '/primary_ips',
         `/primary_ips/${p.oldIpId}/actions/unassign`, expect.stringMatching(/\/primary_ips\/\d+\/actions\/assign/),
         `/servers/${p.providerId}/actions/poweron`, `/primary_ips/${p.oldIpId}`])
-      expect(await ipLedger(p)).toEqual([expect.objectContaining({ amountRial: -1500000, referenceId: p.server.id, description: 'تعویض IPv4 اصلی — fixture-server' })])
+      expect(await ipLedger(p)).toEqual([expect.objectContaining({ amountRial: -150000, referenceId: p.server.id, description: 'تعویض IPv4 اصلی — fixture-server' })])
       const listed = (await app.inject({ url: '/api/servers', headers: p.headers })).json().data
       expect(listed.find((s: { id: string }) => s.id === p.server.id).ip).toBe((operation.responseMetadata as Json).newIp)
+      expect(await ipList()).toContainEqual(expect.objectContaining({ address: (operation.responseMetadata as Json).newIp,
+        primaryReplacement: { serverId: p.server.id, status: 'succeeded', unavailableReason: null } }))
       expect((await requestIp(p, quote, key)).json().data.id).toBe(id)
       expect((await requestIp(p, { ...quote, currentIp: (operation.responseMetadata as Json).newIp as string })).statusCode).toBe(409)
     } finally {
@@ -318,7 +328,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect(operation.responseMetadata).toMatchObject({ step: 'remove_new', refundId: expect.any(String) })
     expect(machines.get(p.providerId)).toMatchObject({ status: 'running', public_net: { ipv4: { id: p.oldIpId, ip: '192.0.2.10' } } })
     expect(primaryIps.has((operation.responseMetadata as Json).ipId as number)).toBe(false)
-    expect((await ipLedger(p)).map(row => row.amountRial).sort()).toEqual([-1500000, 1500000])
+    expect((await ipLedger(p)).map(row => row.amountRial).sort()).toEqual([-150000, 150000])
   })
 
   it('recovers a lost create receipt by its exact project label without another purchase or retaining the fee', async () => {
@@ -328,7 +338,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect(accepted.statusCode).toBe(202)
     const before = calls.length
     await driveIp(p, id, 'needs_reconciliation')
-    expect((await ipLedger(p)).map(row => row.amountRial).sort()).toEqual([-1500000, 1500000])
+    expect((await ipLedger(p)).map(row => row.amountRial).sort()).toEqual([-150000, 150000])
     const operation = await driveIp(p, id, 'succeeded')
     expect(operation.responseMetadata).toMatchObject({ refundId: expect.any(String), newIp: expect.any(String) })
     expect(calls.slice(before).filter(call => call.method === 'POST' && call.path === '/primary_ips')).toHaveLength(1)
@@ -407,6 +417,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect(server.status).toBe('suspended'); expect(server.trafficUsedGb).toBe(0)
     expect(server.providerMetadata).toMatchObject({ outgoingTrafficBytes: 250000000 })
     op = (await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, id) }))!; expect(op.status).toBe('succeeded')
+    expect(await ctx.db.query.billingNotificationEmails.findFirst({ where: t => eq(t.eventKey, `no-credit-stop:${id}`) })).toBeUndefined()
     await handleServerAction(ctx, { operationId: id, serverId: server.id, action: 'power_off' })
     expect(calls.filter(c => c.method === 'POST' && c.path === `/servers/${p.providerId}/actions/poweroff`)).toHaveLength(1)
     const final = await app.inject({ url: `/api/servers/${p.server.id}/management`, headers: p.headers })
@@ -872,5 +883,59 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     await action(p, 'power_off')
     expect((await detail(cookie)).json().data.consoleBlock).toBe('operation_pending')
     expect((await app.inject({ method: 'POST', url: `${url}/console`, payload: {}, ...browser })).statusCode).toBe(409)
+  })
+
+  it('delivers one low-balance email per stage, skips crossed stages and resets after recovery', async () => {
+    const p = await buy()
+    await activate(p)
+    const now = new Date()
+    await ctx.db.update(subscriptions).set({ nextInvoiceAt: new Date(now.getTime() + 3_600_000) })
+      .where(eq(subscriptions.serverId, p.server.id))
+    const group = (await loadFundingFleet(ctx.db, p.user.id)).groups[0]!
+    const deliver = vi.fn(async (_mail: { subject: string; text: string; to: string }) => 'accepted' as const)
+    const messages = () => deliver.mock.calls.map(([mail]) => mail).filter(mail => mail.to === p.user.email)
+    const cover = async (hours: number) => {
+      await ctx.db.update(wallets).set({ balanceRial: group.activeCostRial * hours }).where(eq(wallets.id, p.wallet.id))
+      await ctx.db.transaction(async tx => {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, p.user.id)).for('no key update')
+        await warnLowBalance(tx, p.user.id, await loadFundingFleet(tx, p.user.id, true), now)
+      })
+      await dispatchBillingEmails(ctx.db, deliver)
+    }
+    await cover(73)
+    expect(messages()).toHaveLength(0)
+    for (const hours of [71, 47, 23, 47, 23]) await cover(hours)
+    expect(messages().map(mail => mail.subject)).toEqual([
+      expect.stringContaining('۳ روز'), expect.stringContaining('۲ روز'), expect.stringContaining('۱ روز'),
+    ])
+    expect(messages().every(mail => mail.text.includes('/wallet') && mail.text.includes('fixture-server'))).toBe(true)
+    await cover(72)
+    await cover(20)
+    expect(messages()).toHaveLength(4)
+    expect(messages().at(-1)?.subject).toContain('۱ روز')
+    await cover(73)
+  })
+
+  it('queues the low-credit shutdown email only after delayed provider confirmation and delivers it once', async () => {
+    const p = await buy()
+    await activate(p)
+    const op = await createServerActionOperation(ctx.db, p.server.id, 'power_off', { reason: 'low_balance', businessKey: randomUUID() })
+    const queued = () => ctx.db.query.billingNotificationEmails.findMany({ where: t => eq(t.eventKey, `no-credit-stop:${op.id}`) })
+    expect(await queued()).toHaveLength(0)
+    await handleServerAction(ctx, { operationId: op.id, serverId: p.server.id, action: 'power_off' })
+    const dispatched = (await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, op.id) }))!
+    const actionId = (dispatched.responseMetadata as { actionId: number }).actionId
+    expect(await queued()).toHaveLength(0)
+    machines.get(p.providerId)!.status = 'off'
+    await handleServerSync(ctx, { serverId: p.server.id })
+    expect(await queued()).toHaveLength(0)
+    actions.get(actionId)!.status = 'success'
+    await Promise.all([handleServerSync(ctx, { serverId: p.server.id }), handleServerSync(ctx, { serverId: p.server.id })])
+    expect(await queued()).toHaveLength(1)
+    const deliver = vi.fn(async () => 'accepted' as const)
+    await Promise.all([dispatchBillingEmails(ctx.db, deliver), dispatchBillingEmails(ctx.db, deliver)])
+    expect(deliver).toHaveBeenCalledOnce()
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ to: p.user.email,
+      subject: expect.stringContaining('به‌دلیل کمبود اعتبار خاموش شد'), text: expect.stringContaining('/wallet') }))
   })
 })

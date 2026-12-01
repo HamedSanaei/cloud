@@ -7,6 +7,7 @@ import { smsSegments } from './parsgreen-templates.js'
 import { normalizeIranMobile } from '../../contracts/iran-mobile.js'
 import { internalEmail } from './email-address.js'
 import { isInsufficientParsGreenCredit, parsGreenSoapNamespace, signalInsufficientCredit, xmlEscape, type SmsCreditService } from '../notifications/parsgreen-credit-provider.js'
+export { maskEmail, maskMobile } from '../../contracts/masked-contact.js'
 export { normalizeIranMobile } from '../../contracts/iran-mobile.js'
 
 // SOAP 1.1 contract published by /Api/SendSMS.asmx?op=SendGroupSMS.
@@ -23,16 +24,6 @@ export function parsGreenRecipient(value: string): string {
   const normalized = normalizeIranMobile(value)
   if (!normalized) throw new ProviderPermanentError('شماره همراه ایرانی معتبر نیست')
   return '0' + normalized.slice(3)
-}
-
-export function maskMobile(e164: string): string {
-  return `09${e164.slice(4, 7)}***${e164.slice(-3)}`
-}
-
-export function maskEmail(email: string): string {
-  const [local = '', domain = ''] = email.split('@')
-  const visible = local.slice(0, Math.min(2, local.length))
-  return `${visible}${'*'.repeat(Math.max(3, local.length - visible.length))}@${domain}`
 }
 
 export async function sendEmailOtp(to: string, code: string, purpose: 'login' | 'register' | 'recovery' | 'operation' | 'account', expiresIn?: number): Promise<{ developmentCode?: string }> {
