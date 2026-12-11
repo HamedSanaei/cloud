@@ -95,6 +95,13 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     if (path === '/server_types') return json({ server_types: [type, largerType] })
     if (path === '/locations') return json({ locations: [{ name: 'hel1', country: 'FI', city: 'Helsinki' }] })
     if (path === '/pricing') return json({ pricing: { currency: 'EUR', primary_ips: [{ type: 'ipv4', prices: [{ location: 'hel1', price_hourly: { gross: '0.0008' } }] }] } })
+    if (path === '/images' && request.searchParams.get('type') === 'backup') {
+      const boundTo = Number(request.searchParams.get('bound_to'))
+      return json({ images: [
+        { id: 501, type: 'backup', status: 'available', bound_to: boundTo, created: '2026-12-01T00:00:00Z', description: 'internal fixture' },
+        { id: 502, type: 'backup', status: 'available', bound_to: boundTo + 1, created: '2026-12-01T00:00:00Z' },
+      ], meta: { pagination: { page: 1, next_page: null } } })
+    }
     if (path === '/images') return json({ images: [{ id: 11, name: 'ubuntu-24.04', architecture: 'x86', type: 'system', status: 'available' }] })
     if (/^\/servers\/\d+\/metrics$/.test(path)) return json({ metrics: { time_series: { cpu: { values: [[100, '15'], [160, null], [220, 'NaN'], [280, '0']] }, 'network.0.bandwidth.in': { values: [[100, '42']] } } } })
     if (method === 'GET' && /^\/servers\/\d+\/actions$/.test(path)) {
@@ -646,6 +653,26 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     const denied = await app.inject({ method: 'POST', url: `/api/servers/${p.server.id}/console`, headers: { cookie: `cloud_session=${other.session.token}` }, payload: {} })
     expect(denied.statusCode).toBe(404)
     expect(calls.filter(c => c.method !== 'GET').every(c => c.account === 'Bearer fixture-project-secret')).toBe(true)
+  })
+  it('gives only the owner verified backup metadata from the owning project without dispatching mutations', async () => {
+    const p = await buy(), other = await buy(); await activate(p)
+    machines.get(p.providerId)!.backup_window = '22-02'
+    const url = `/api/servers/${p.server.id}/backups`
+    const start = calls.length
+    expect((await app.inject({ url })).statusCode).toBe(401)
+    expect((await app.inject({ url, headers: other.headers })).statusCode).toBe(404)
+    expect(calls).toHaveLength(start)
+    const response = await app.inject({ url, headers: p.headers })
+    expect(response.statusCode, response.body).toBe(200)
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(response.json()).toEqual({ data: { state: 'enabled', windowUtc: '22-02', images: [{ id: '501', createdAt: '2026-12-01T00:00:00.000Z' }] } })
+    expect(calls.slice(start)).toEqual([
+      { method: 'GET', path: `/servers/${p.providerId}`, account: 'Bearer fixture-project-secret' },
+      { method: 'GET', path: '/images', account: 'Bearer fixture-project-secret' },
+    ])
+    await ctx.db.update(servers).set({ status: 'terminated', terminatedAt: new Date() }).where(eq(servers.id, p.server.id))
+    expect((await app.inject({ url, headers: p.headers })).statusCode).toBe(409)
+    expect(calls).toHaveLength(start + 2)
   })
   it('enforces live delete protection, image eligibility and confirmed rebuild output', async () => {
     const p = await buy(); await activate(p)

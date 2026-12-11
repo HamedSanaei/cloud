@@ -1,4 +1,5 @@
 import type { CustomerProvider, ManagementAction, ServerActionEvidence } from '../customer.interface.js'
+import type { ServerBackups } from '../../../contracts/server-backups.js'
 import { ProviderPermanentError, ProviderUnknownError } from '../../../lib/errors.js'
 import { HetznerApiError, object, type HetznerClient } from './client.js'
 import { createPrimaryIpv4Provider } from './primary-ip.js'
@@ -116,6 +117,33 @@ export function createCustomerProvider(resolve: (id: string) => { id: string; cl
       return (await route.client.pages('/images?type=system&status=available', 'images'))
         .filter(image => image.type === 'system' && image.status === 'available' && !image.deprecated && !image.deprecation && image.architecture === architecture && Number.isSafeInteger(image.id))
         .map(image => ({ id: String(image.id), name: String(image.description ?? image.name ?? image.id), architecture: String(image.architecture), minDiskGb: typeof image.disk_size === 'number' ? image.disk_size : 0 }))
+    },
+    async backups(id) {
+      const route = resolve(id), serverId = Number(route.id)
+      if (!Number.isSafeInteger(serverId) || serverId <= 0) throw new ProviderPermanentError('Invalid Hetzner server identity')
+      const server = object((await route.client.request('GET', `/servers/${route.id}`, undefined, 3500)).server)
+      if (server.id !== serverId) throw new ProviderUnknownError('Hetzner lookup returned a different server')
+      const windowUtc = typeof server.backup_window === 'string' && /^(?:[01]\d|2[0-3])-(?:[01]\d|2[0-3])$/.test(server.backup_window)
+        ? server.backup_window : null
+      const state = windowUtc ? 'enabled' : server.backup_window === null ? 'disabled' : 'unknown'
+      const query = new URLSearchParams({ type: 'backup', bound_to: route.id, status: 'available', per_page: '50', page: '1' })
+      const data = await route.client.request('GET', `/images?${query}`, undefined, 3500)
+      const pagination = object(object(data.meta).pagination)
+      // A server has seven backup slots. An unverified or incomplete page cannot establish an empty list.
+      if (!Array.isArray(data.images) || pagination.page !== 1 || pagination.next_page !== null) {
+        throw new ProviderUnknownError('Hetzner backup list could not be verified')
+      }
+      const images = new Map<string, ServerBackups['images'][number]>()
+      for (const image of data.images.map(object)) {
+        if (image.type !== 'backup' || image.status !== 'available' || image.bound_to !== serverId) continue
+        if (typeof image.id !== 'number' || !Number.isSafeInteger(image.id) || image.id <= 0 ||
+          typeof image.created !== 'string' || !Number.isFinite(Date.parse(image.created))) {
+          throw new ProviderUnknownError('Hetzner backup metadata could not be verified')
+        }
+        const imageId = String(image.id)
+        images.set(imageId, { id: imageId, createdAt: new Date(image.created).toISOString() })
+      }
+      return { state, windowUtc, images: [...images.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
     },
     async resizeOptions(id) {
       const route = resolve(id), server = await inspect(id), location = server.metadata?.location

@@ -2,6 +2,7 @@ import { apiDelete, apiGet, apiPost } from './apiClient'
 import { operationHeaders, type EmailProof } from './operationEmail'
 import type { Server, ServerLifecycle } from './types'
 import type { IndicativeTrafficTariff } from '../../backend/src/contracts/home-tariffs'
+import type { ServerBackups } from '../../backend/src/contracts/server-backups'
 export type { ManagementAction } from '../../backend/src/modules/providers/customer.interface'
 import type { ManagementAction, ServerAccessBlock, ServerAccessEligibility, ServerMetrics, ServerOperationAction } from '../../backend/src/modules/providers/customer.interface'
 export type { ServerAccessBlock } from '../../backend/src/modules/providers/customer.interface'
@@ -50,6 +51,7 @@ export const recheckServerOperation = async (serverId: string, operationId: stri
 export const getServerMetrics = async (id: string, window: string) => (await apiGet<{ data: ServerMetrics }>(`/servers/${encodeURIComponent(id)}/metrics?window=${encodeURIComponent(window)}`)).data
 export const getResizeOptions = async (id: string) => (await apiGet<{ data: ResizeOption[] }>(`/servers/${encodeURIComponent(id)}/resize-options`)).data
 export const getServerImages = async (id: string) => (await apiGet<{ data: Array<{ id: string; name: string }> }>(`/servers/${encodeURIComponent(id)}/images`)).data
+export const getServerBackups = async (id: string) => (await apiGet<{ data: ServerBackups }>(`/servers/${encodeURIComponent(id)}/backups`)).data
 export const previewResize = async (id: string, offerId: string, upgradeDisk: boolean) => (await apiPost<{ data: ResizePreview }>(`/servers/${encodeURIComponent(id)}/resize-preview`, { offerId, upgradeDisk })).data
 export const submitServerAction = async (id: string, hostname: string, action: ManagementAction, input: Record<string, unknown>, key: string, proof?: EmailProof) =>
   (await apiPost<{ data: ServerOperation }>(`/servers/${encodeURIComponent(id)}/management/actions`, { ...input, action, hostname, confirm: true }, { headers: { 'idempotency-key': key, ...operationHeaders(proof) } })).data

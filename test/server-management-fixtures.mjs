@@ -24,6 +24,7 @@ export function serverUxFixture(path) {
   if (path === `/servers/provisioning/${pendingOrderId}`) return { data: pendingServer }
   if (path === `/servers/${serverId}/management`) return { data: detailServer }
   if (path === `/servers/${serverId}/images`) return { data: [{ id: '11', name: 'Ubuntu 24.04' }, { id: '12', name: 'Debian 12' }] }
+  if (path === `/servers/${serverId}/backups`) return { data: { state: 'enabled', windowUtc: '22-02', images: [{ id: '301', createdAt: '2026-11-15T00:00:00.000Z' }] } }
   if (path === `/servers/${serverId}/resize-options`) return { data: [{ offerId, type: 'CX33', architecture: 'x86', storageType: 'local', vcpu: 4, memoryMb: 8192, diskGb: 80, available: true }] }
   if (path === `/servers/${serverId}/metrics`) return { data: { start: '2026-11-14T08:00:00Z', end: '2026-11-14T09:00:00Z', step: 60,
     series: { cpu: Array.from({ length: 12 }, (_, i) => [1794643200 + i * 300, 15 + i % 4 * 6]), 'network.0.bandwidth.in': Array.from({ length: 12 }, (_, i) => [1794643200 + i * 300, 30000 + i % 3 * 12000]), 'disk.0.bandwidth.read': Array.from({ length: 12 }, (_, i) => [1794643200 + i * 300, 18000 + i % 4 * 8000]) } } }
