@@ -24,19 +24,32 @@ export function ticketReplyMessage(frontendUrl: string, ticketId: string, replyI
   return {
     subject: `${title} پارس‌سرور`,
     text: `${body}\n\nمشاهدهٔ پاسخ در پنل\n${link.href}`,
-    html: `<table role="presentation" dir="rtl" lang="fa" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5fb;font-family:Tahoma,Arial,sans-serif;color:#172842">
+    html: `<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+  </head>
+  <body style="margin:0;padding:0;background-color:#f1f5fb">
+    <table role="presentation" lang="fa" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f5fb" style="width:100%;background-color:#f1f5fb;font-family:Tahoma,Arial,sans-serif;color:#172842">
       <tr><td align="center" style="padding:24px 12px">
-        <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;background:#fff;border:1px solid #d9e3f0;border-radius:16px">
-          <tr><td align="right" style="padding:24px 18px;line-height:1.8">
-            <p style="margin:0;color:#1751a0;font-size:15px;font-weight:bold">پارس‌سرور</p>
-            <h1 style="margin:8px 0 4px;font-size:21px">${title}</h1>
-            <p style="margin:0;font-size:15px">${body}</p>
-            <p style="margin:20px 0 12px"><a href="${href}" style="display:inline-block;background:#1f5bd0;color:#fff;text-decoration:none;font-size:15px;font-weight:bold;padding:10px 16px;border-radius:8px">مشاهدهٔ پاسخ در پنل</a></p>
-            <p style="margin:0"><a href="${href}" style="color:#1751a0;font-size:14px;text-decoration:underline">باز کردن تیکت</a></p>
+        <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:440px;background-color:#ffffff;border:1px solid #d9e3f0;border-radius:16px">
+          <tr><td align="right" dir="rtl" style="padding:16px 20px;border-bottom:1px solid #d9e3f0;color:#1751a0;font-size:15px;line-height:24px;font-weight:bold;text-align:right">پارس‌سرور</td></tr>
+          <tr><td align="right" dir="rtl" style="padding:22px 20px 24px;text-align:right">
+            <h1 style="margin:0 0 8px;color:#172842;font-size:22px;line-height:34px;font-weight:bold">${title}</h1>
+            <p style="margin:0 0 20px;color:#36475e;font-size:15px;line-height:26px">${body}</p>
+            <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0">
+              <tr><td align="center" bgcolor="#1f5bd0" style="background-color:#1f5bd0;border-radius:8px">
+                <a href="${href}" style="display:block;padding:12px 16px;border-radius:8px;background-color:#1f5bd0;color:#ffffff;font-size:15px;line-height:22px;font-weight:bold;text-decoration:none">مشاهدهٔ پاسخ در پنل</a>
+              </td></tr>
+            </table>
+            <p style="margin:14px 0 0;font-size:14px;line-height:22px"><a href="${href}" style="color:#1751a0;text-decoration:underline">باز کردن تیکت</a></p>
           </td></tr>
         </table>
       </td></tr>
-    </table>`,
+    </table>
+  </body>
+</html>`,
     messageId: `<ticket-reply-${replyId}@${link.hostname}>`,
   }
 }
