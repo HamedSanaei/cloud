@@ -14,7 +14,8 @@ it('builds the same ticket URL in both MIME alternatives without requiring image
   expect(message.html).toContain('<html lang="fa" dir="rtl">')
   expect(message.html).toContain('مشاهدهٔ پاسخ در پنل')
   expect(message.html).toContain('باز کردن تیکت')
-  expect(message.html).not.toMatch(/<(?:img|script|link)\b|url\(/i)
+  expect(message.html).toMatch(/<h1 style="[^"]*font-family:[^;]*'Segoe UI'[^;]*;[^"]*font-weight:600"/)
+  expect(message.html).not.toMatch(/<(?:img|script|link)\b|@(?:font-face|import)\b|url\(/i)
 
   const transport = nodemailer.createTransport({ streamTransport: true, buffer: true })
   const result = await transport.sendMail({ from: 'support@example.test', to: 'customer@example.test', ...message })
