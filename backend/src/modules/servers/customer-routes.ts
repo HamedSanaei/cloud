@@ -18,7 +18,7 @@ import { retailBilling, type RetailPeriod } from '../pricing/periods.js'
 import type { ProviderBillingOption, ProviderServerView } from '../providers/provider.interface.js'
 import type { CustomerProvider, ServerAccessBlock, ServerAccessEligibility } from '../providers/customer.interface.js'
 import { HetznerApiError } from '../providers/hetzner/client.js'
-import { customerProvider, findBlockingManagementOperation, isOrphanedPowerOperation, managementBlock, managementConflict, managementDto, reconcileCustomerOperation, requestManagement } from './management.js'
+import { customerProvider, findBlockingManagementOperation, isoArchitecture, isOrphanedPowerOperation, managementBlock, managementConflict, managementDto, publicIsosForServer, reconcileCustomerOperation, requestManagement, validateIsoSelection } from './management.js'
 import { inspectLegacyPowerOperation, reconcileReceiptlessPowerOffWithoutProviderAction } from './power-reconciliation.js'
 import { getServerForUser, saveRetrievedServerSnapshot } from './service.js'
 import { recordEvent } from '../system/events.js'
@@ -160,7 +160,7 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
         futureDebits: server.terminatedAt ? 'stopped' : server.terminationState && server.terminationState !== 'delete_failed' ? 'held_pending_confirmation' : 'normal',
         refundPolicy: 'no_automatic_proration', providerQuotedRate: quote && server.provider !== 'hetzner' ? { currency: quote.providerCurrency, amountCents: quote.providerAmountCents, period: quote.billingInterval, observedAt: quote.createdAt.toISOString() } : null },
       capabilities: { power: !!manager, resize: !!manager, rebuild: !!manager, resetPassword: !!manager, console: !!manager?.console, rescue: !!manager, protection: !!manager,
-        iso: false, snapshots: false, backups: false, volumes: false, networkMutations: false,
+        iso: !!manager?.publicIsos && !commonBlock && !!isoArchitecture(server, view), snapshots: false, backups: false, volumes: false, networkMutations: false,
         unavailableReason: 'مالکیت و تعرفهٔ مستقل منابع جانبی باید پیش از فعال‌سازی عملیات در فروشگاه ثبت شود؛ فهرست منابع متصل صرفاً جهت اطلاع است.' },
       accessEligibility, resizeBlock: commonBlock,
       consoleBlock: commonBlock ?? (hasBrowserSession(request) ? null : 'browser_session_required'),
@@ -216,6 +216,12 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     activityReference(request, operation.id)
     return reply.code(202).send({ data: { ...managementDto(operation), primaryIpv4: primaryIpv4Result(operation) } })
   })
+  app.get('/servers/:id/isos', { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async request => {
+    const user = requireUser(request), { id } = parse(params, request.params), server = await getServerForUser(db, user.id, id)
+    const block = managementBlock(server, !!await findBlockingManagementOperation(db, id))
+    if (block) throw new ConflictError(managementConflict[block])
+    return { data: await publicIsosForServer(server) }
+  })
   app.get('/servers/:id/images', async request => {
     const user = requireUser(request), { id } = parse(params, request.params), server = await getServerForUser(db, user.id, id)
     return { data: await customerProvider(server).images(server.providerServerId!) }
@@ -263,10 +269,11 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     const input = parse(actionInput, request.body), key = parse(z.string().min(8).max(100), request.headers['idempotency-key'])
     if (input.hostname !== server.hostname) throw new ValidationError('نام سرور برای تأیید مطابقت ندارد')
     let payload: Record<string, unknown> = input
+    const previous = input.action === 'resize' || input.action === 'attach_iso'
+      ? await db.query.providerOperations.findFirst({ where: t => eq(t.businessKey, `management:${user.id}:${key}`) }) : undefined
     if (input.action === 'resize') {
       // A lost acceptance response must remain recoverable after quote expiry.
       // Reuse only the original persisted payload, never new client prices.
-      const previous = await db.query.providerOperations.findFirst({ where: t => eq(t.businessKey, `management:${user.id}:${key}`) })
       if (previous) {
         const original = (previous.requestMetadata as { input?: Record<string, unknown> })?.input
         if (previous.referenceId !== id || previous.action !== 'resize' || original?.quoteId !== input.quoteId || original?.upgradeDisk !== input.upgradeDisk) throw new ConflictError('این کلید برای درخواست دیگری استفاده شده است')
@@ -279,7 +286,11 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
         payload = preview.responseBody as Record<string, unknown>
       }
     }
-    if (input.action === 'attach_iso') throw new ValidationError('انتخاب و مالکیت ISO در این پروژه هنوز پشتیبانی نمی‌شود')
+    if (input.action === 'attach_iso' && !previous) {
+      const block = managementBlock(server, !!await findBlockingManagementOperation(db, id))
+      if (block) throw new ConflictError(managementConflict[block])
+      await validateIsoSelection(server, input.iso)
+    }
     const authorize = input.action === 'delete' || input.action === 'reset_password'
       ? await authorizeOperation(db, user, request.headers, { action: input.action, key, payload: { serverId: id, hostname: input.hostname } }) : undefined
     const operation = await requestManagement(db, user, id, input.action, payload, key, authorize)

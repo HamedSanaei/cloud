@@ -53,6 +53,7 @@ export function createHetznerProvider(config: HetznerConfig, options: HetznerPro
   function mapServer(account: ProviderAccount, server: ApiObject): ProviderServerView {
     if (typeof server.id !== 'number' || !Number.isSafeInteger(server.id) || server.id <= 0) throw new ProviderUnknownError('Hetzner response did not prove a server id')
     const type = object(server.server_type)
+    const isoId = object(server.iso).id
     const network = object(server.public_net)
     const ipv4 = object(network.ipv4).ip
     const ipv6 = object(network.ipv6).ip
@@ -88,7 +89,8 @@ export function createHetznerProvider(config: HetznerConfig, options: HetznerPro
         rescueEnabled: server.rescue_enabled === true,
         protection: { delete: object(server.protection).delete === true, rebuild: object(server.protection).rebuild === true },
         volumes: Array.isArray(server.volumes) ? server.volumes.filter(v => Number.isSafeInteger(v)) : [],
-        ...(typeof object(server.iso).id === 'number' ? { isoId: String(object(server.iso).id) } : {}),
+        ...(server.iso === null ? { isoId: null } : Number.isSafeInteger(isoId) && Number(isoId) > 0 ? { isoId: String(isoId) } : {}),
+        ...(typeof server.locked === 'boolean' ? { locked: server.locked } : {}),
         privateNetworks: Array.isArray(server.private_net) ? server.private_net.map(object).map(n => ({ id: n.network, ip: n.ip })).filter(n => typeof n.id === 'number' && typeof n.ip === 'string') : [],
         firewalls: Array.isArray(network.firewalls) ? network.firewalls.map(object).map(f => ({ id: f.id, status: f.status })).filter(f => typeof f.id === 'number') : [],
         floatingIps: Array.isArray(network.floating_ips) ? network.floating_ips.filter(v => Number.isSafeInteger(v)) : [],
@@ -115,7 +117,7 @@ export function createHetznerProvider(config: HetznerConfig, options: HetznerPro
       const view = mapServer(route.account, object(data.server))
       if (view.providerServerId !== route.composite) throw new ProviderUnknownError('Hetzner lookup returned a different server')
       return view
-    }),
+    }, clean),
     supports(capability) { return capabilities.includes(capability) },
     require(capability) { if (!capabilities.includes(capability)) throw new NotSupportedError(capability) },
     async syncCatalog() {

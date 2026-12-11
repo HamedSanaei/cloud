@@ -12,6 +12,7 @@ import { useToast } from '../components/ui/Toast'
 import { LifecycleBadge, ServerResourceMetricCard } from '../components/servers/ServerPrimitives'
 import { DestructiveConfirmation, OneTimePassword, PrimaryIpv4Summary, PrimaryIpv4Warning, ServerBillingTerminationState, ServerOperationStatus, ServerPowerActionButton, type ProtectionChange } from '../components/servers/ServerManagementControls'
 import { ServerConsole } from '../components/servers/ServerConsole'
+import { ServerIso } from '../components/servers/ServerIso'
 import { OperationEmail } from '../components/EmailConfirmation'
 import type { EmailProof } from '../lib/operationEmail'
 import { ServerAccess, ServerCredentialList } from '../components/servers/ServerAccess'
@@ -65,7 +66,7 @@ export function ServerDetailsPage() {
   const latestIpChange = server?.operations.find(op => op.action === 'replace_primary_ipv4')
   const lastIpCompletion = useRef<string | undefined>(undefined)
   useEffect(() => {
-    setRequest(current => current?.action === 'delete' ? null : current)
+    setRequest(current => current?.action === 'delete' || current?.action === 'attach_iso' || current?.action === 'detach_iso' ? null : current)
   }, [id, tab])
   useEffect(() => {
     if (latestIpChange?.status !== 'confirmed' || latestIpChange.id === lastIpCompletion.current) return
@@ -112,6 +113,10 @@ export function ServerDetailsPage() {
   }
   const confirm = async (proof?: EmailProof) => {
     if (!request || !server || busy) return
+    if (request.action === 'attach_iso' && (disabled || detail.loading || detail.error || !server.capabilities.iso || server.facts?.isoId)) {
+      setError('وضعیت سرور برای اتصال ISO تغییر کرده است. فهرست را دوباره بررسی کنید.')
+      return
+    }
     if (!proof && (request.action === 'delete' || request.action === 'reset_password')) { setEmailPending(true); return }
     if (request.action === 'change_protection') {
       const current = server.facts?.protection, change = request.protectionChange
@@ -228,6 +233,10 @@ export function ServerDetailsPage() {
       {request.action === 'replace_primary_ipv4' && <><PrimaryIpv4Summary quote={request.quote} unavailableReason={addressUnavailable} /><PrimaryIpv4Warning /></>}
       {request.action === 'resize' && request.resizePreview && <ResizeEffects preview={request.resizePreview} />}
       {request.action === 'rebuild' && request.imageLabel && <p>سیستم‌عامل مقصد <bdi>{request.imageLabel}</bdi></p>}
+      {request.action === 'attach_iso' && <>
+        <p>دیسک انتخابی <bdi>{request.imageLabel} (#{String(request.input.iso)})</bdi></p>
+        <p className="server-notice">سرور خودکار راه‌اندازی مجدد نمی‌شود. در بوت بعدی ممکن است نصب‌کننده اجرا شود. نصب سیستم‌عامل می‌تواند داده‌های دیسک را پاک کند. هزینهٔ سرور طبق اشتراک ادامه دارد.</p>
+      </>}
       {request.action === 'enable_rescue' && <p className="server-notice">Hetzner بوت بعدی را برای Rescue آماده می‌کند. برای ورود به محیط بازیابی، ظرف ۶۰ دقیقه از بخش عملیات، سرور را جداگانه راه‌اندازی مجدد کنید. سرویس‌های سرور در زمان راه‌اندازی مجدد در دسترس نخواهند بود.</p>}
       {request.action === 'disable_rescue' && <p className="server-notice">این درخواست تنظیم Rescue برای بوت بعدی را لغو می‌کند. اگر سرور اکنون در محیط Rescue است، برای بازگشت به سیستم‌عامل روی دیسک باید جداگانه راه‌اندازی مجدد شود.</p>}
     </DestructiveConfirmation>}
@@ -336,13 +345,13 @@ function ServerNetwork({ server, disabled, ask, reveal, openOperations }: { serv
     <dl className="server-facts"><div><dt>شناسه‌های Floating IP</dt><dd>{f ? f.floatingIps.join('، ') || 'گزارش نشده' : missing}</dd></div></dl><p className="server-muted">تغییر شبکه و منابع مشترک پروژه بدون اثبات مالکیت اختصاصی مجاز نیست.</p></Card>
     <Card><h2>دیوارهٔ آتش، بازیابی و حفاظت</h2><p>حالت بازیابی (Rescue) برای عیب‌یابی وقتی سیستم‌عامل اصلی بالا نمی‌آید.</p>{f?.firewalls.map(firewall => <p key={firewall.id}>Firewall ID: {firewall.id} · {firewall.status}</p>)}<p>وضعیت تنظیم بازیابی: {f?.rescueEnabled == null ? missing : f.rescueEnabled ? 'آماده برای بوت بعدی در Rescue' : 'برای بوت بعدی فعال نیست'}</p>
       {f?.rescueEnabled && <p>برای بوت در Rescue طی ۶۰ دقیقه از فعال‌سازی، سرور را از بخش عملیات راه‌اندازی مجدد کنید. بوت واقعی را پس از راه‌اندازی با اتصال به محیط بازیابی بررسی کنید.</p>}
-      <div className="server-inline-actions"><Button variant="secondary" disabled={disabled || f?.rescueEnabled == null} onClick={() => ask(f?.rescueEnabled ? 'disable_rescue' : 'enable_rescue')}>{f?.rescueEnabled ? 'غیرفعال‌سازی حالت بازیابی' : 'فعال‌سازی حالت بازیابی'}</Button><Button variant="secondary" disabled={disabled || !f?.isoId} onClick={() => ask('detach_iso')}>قطع ISO متصل</Button></div>
+      <div className="server-inline-actions"><Button variant="secondary" disabled={disabled || f?.rescueEnabled == null} onClick={() => ask(f?.rescueEnabled ? 'disable_rescue' : 'enable_rescue')}>{f?.rescueEnabled ? 'غیرفعال‌سازی حالت بازیابی' : 'فعال‌سازی حالت بازیابی'}</Button></div>
       <Button variant="secondary" onClick={openOperations}>تاریخچهٔ عملیات و راه‌اندازی مجدد</Button>
       {server.operations.find(operation => operation.action === 'enable_rescue' || operation.action === 'disable_rescue') && <>
         <p>پس از تأیید فعال‌سازی، رمز در همان نشست درخواست‌کننده فقط یک بار و تا مهلت نمایش‌داده‌شده قابل دریافت است. پنجرهٔ دریافت رمز حدود ۵ دقیقه است و با مهلت ۶۰ دقیقه‌ای بوت تفاوت دارد.</p>
         <ServerCredentialList server={server} reveal={reveal} rescueOnly />
       </>}
-      <p>انتخاب و اتصال ISO جدید در این پروژه فعال نیست.</p>
+      <ServerIso key={server.id} server={server} disabled={disabled} ask={ask} />
       {f?.protection && <><p>حفاظت در برابر حذف: {f.protection.delete ? 'فعال' : 'غیرفعال'} · حفاظت در برابر نصب مجدد: {f.protection.rebuild ? 'فعال' : 'غیرفعال'}</p><div className="server-inline-actions"><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: !f.protection!.delete, rebuild: f.protection!.rebuild })}>تغییر حفاظت حذف</Button><Button variant="secondary" disabled={disabled} onClick={() => ask('change_protection', { delete: f.protection!.delete, rebuild: !f.protection!.rebuild })}>تغییر حفاظت Rebuild</Button></div></>}
     </Card></div>
 }

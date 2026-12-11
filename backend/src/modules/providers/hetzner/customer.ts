@@ -9,10 +9,27 @@ export const hetznerCommands: Record<ManagementAction, string> = {
   resize: 'change_type', rebuild: 'rebuild', reset_password: 'reset_password', enable_rescue: 'enable_rescue', disable_rescue: 'disable_rescue',
   attach_iso: 'attach_iso', detach_iso: 'detach_iso', change_protection: 'change_protection',
 }
-export function createCustomerProvider(resolve: (id: string) => { id: string; client: HetznerClient }, inspect: CustomerProvider['inspect']): CustomerProvider {
+export function createCustomerProvider(resolve: (id: string) => { id: string; client: HetznerClient }, inspect: CustomerProvider['inspect'], clean = (value: string) => value): CustomerProvider {
   return {
     inspect,
     primaryIpv4: createPrimaryIpv4Provider(resolve),
+    async publicIsos(id, architecture) {
+      const { client } = resolve(id)
+      const seen = new Set<number>()
+      const result: Array<{ id: string; name: string }> = []
+      for (const iso of await client.pages('/isos', 'isos')) {
+        if (typeof iso.id !== 'number' || !Number.isSafeInteger(iso.id) || iso.id <= 0 || seen.has(iso.id)) {
+          throw new ProviderUnknownError('Inconsistent ISO catalog')
+        }
+        seen.add(iso.id)
+        if (iso.type !== 'public' || iso.architecture !== architecture) continue
+        const deprecation = iso.deprecation === undefined ? iso.deprecated : iso.deprecation
+        if (deprecation !== null || iso.deprecated != null) continue
+        if (typeof iso.name !== 'string' || clean(iso.name) !== iso.name || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,159}$/.test(iso.name)) continue
+        result.push({ id: String(iso.id), name: iso.name })
+      }
+      return result
+    },
     async submit(id, action, input) {
       const route = resolve(id), command = hetznerCommands[action]
       let body: Record<string, unknown> | undefined

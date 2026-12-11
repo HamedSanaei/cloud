@@ -47,6 +47,7 @@ export const retryActivationEmail = (id: string) => apiPost(`/servers/${encodeUR
 export const recheckServerOperation = async (serverId: string, operationId: string) =>
   (await apiPost<{ data: { operation: ServerOperation; checkFailed: boolean } }>(
     `/servers/${encodeURIComponent(serverId)}/management/operations/${encodeURIComponent(operationId)}/recheck`, {}, { timeoutMs: 65_000 })).data
+export const getServerIsos = async (id: string) => (await apiGet<{ data: Array<{ id: string; name: string }> }>(`/servers/${encodeURIComponent(id)}/isos`)).data
 export const getServerMetrics = async (id: string, window: string) => (await apiGet<{ data: ServerMetrics }>(`/servers/${encodeURIComponent(id)}/metrics?window=${encodeURIComponent(window)}`)).data
 export const getResizeOptions = async (id: string) => (await apiGet<{ data: ResizeOption[] }>(`/servers/${encodeURIComponent(id)}/resize-options`)).data
 export const getServerImages = async (id: string) => (await apiGet<{ data: Array<{ id: string; name: string }> }>(`/servers/${encodeURIComponent(id)}/images`)).data
