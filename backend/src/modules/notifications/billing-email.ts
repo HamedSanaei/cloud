@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, eq, lte } from 'drizzle-orm'
+import { and, eq, like, lte, notInArray } from 'drizzle-orm'
 import { getConfig } from '../../config.js'
 import type { DbClient, DbOrTx } from '../../db/index.js'
 import { billingNotificationEmails } from '../../db/schema.js'
@@ -12,8 +12,22 @@ export async function enqueueBillingEmail(db: DbOrTx, userId: string, eventKey: 
   const user = await db.query.users.findFirst({ where: (t, { eq }) => eq(t.id, userId),
     columns: { email: true, emailVerifiedAt: true, status: true } })
   if (!user?.emailVerifiedAt || user.status !== 'active' || internalEmail(user.email)) return
-  await db.insert(billingNotificationEmails).values({ userId, eventKey, recipientHash: hash(user.email), subject, body })
-    .onConflictDoNothing({ target: billingNotificationEmails.eventKey })
+  const queue = billingNotificationEmails
+  const recipientHash = hash(user.email)
+  await db.insert(queue).values({ userId, eventKey, recipientHash, subject, body })
+    .onConflictDoUpdate({
+      target: queue.eventKey,
+      set: { status: 'pending', subject, body, updatedAt: new Date() },
+      setWhere: and(eq(queue.status, 'superseded'), eq(queue.userId, userId), eq(queue.recipientHash, recipientHash)),
+    })
+}
+
+export async function supersedeBalanceWarnings(db: DbOrTx, userId: string, currentWarnings: string[]) {
+  const queue = billingNotificationEmails
+  await db.update(queue).set({ status: 'superseded', updatedAt: new Date() }).where(and(
+    eq(queue.userId, userId), eq(queue.status, 'pending'), like(queue.eventKey, 'low-balance:%'),
+    currentWarnings.length ? notInArray(queue.eventKey, currentWarnings) : undefined,
+  ))
 }
 
 export async function dispatchBillingEmails(db: DbClient, send = sendNotificationEmail) {

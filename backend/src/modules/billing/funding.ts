@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { enqueueSms } from '../notifications/sms.js'
-import { enqueueBillingEmail } from '../notifications/billing-email.js'
+import { enqueueBillingEmail, supersedeBalanceWarnings } from '../notifications/billing-email.js'
 import { fundingPrice } from '../pricing/renewal.js'
 import { and, eq, inArray, isNotNull, isNull, lte, notInArray, or } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/index.js'
@@ -155,6 +155,7 @@ export async function warnLowBalance(db: DbOrTx, userId: string, fleet: FundingF
 async function queueLowBalanceEmails(db: DbOrTx, userId: string, groups: FundingGroup[], forecast: ReturnType<typeof forecastFunding>, now: Date) {
   const byWallet = new Map(forecast.map(item => [item.walletId, item]))
   const atRisk: string[] = []
+  const currentWarnings: string[] = []
   for (const group of groups) {
     const walletId = group.walletId
     const shortage = walletId && byWallet.get(walletId)
@@ -171,10 +172,13 @@ async function queueLowBalanceEmails(db: DbOrTx, userId: string, groups: Funding
     const minutes = Math.max(0, Math.floor((shortage.shortageAt - now.getTime()) / 60_000))
     const days = minutes < 24 * 60 ? 1 : minutes < 48 * 60 ? 2 : 3
     const format = (value: number) => value.toLocaleString('fa-IR')
-    await enqueueBillingEmail(db, userId, `low-balance:${walletId}:${episode}:${days}`,
+    const eventKey = `low-balance:${walletId}:${episode}:${days}`
+    currentWarnings.push(eventKey)
+    await enqueueBillingEmail(db, userId, eventKey,
       `هشدار اعتبار سرورهای ساعتی: کمتر از ${format(days)} روز تا کمبود موجودی`,
       `اعتبار کیف پول پرداخت سرورهای ${names.join('، ')} تا حدود ${format(Math.floor(minutes / 60))} ساعت و ${format(minutes % 60)} دقیقهٔ دیگر کافی خواهد بود. برای تأمین هزینه‌های ۷۲ ساعت آینده، پیشنهاد می‌کنیم کیف پول را حداقل ${format(Math.ceil(shortage.topUpRial / 10))} تومان شارژ کنید.`)
   }
+  await supersedeBalanceWarnings(db, userId, currentWarnings)
   await db.update(wallets).set({ lowBalanceEmailEpisodeId: null }).where(and(eq(wallets.userId, userId),
     isNull(wallets.mergedInto), isNotNull(wallets.lowBalanceEmailEpisodeId), atRisk.length ? notInArray(wallets.id, atRisk) : undefined))
 }

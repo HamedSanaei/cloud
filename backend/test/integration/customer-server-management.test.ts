@@ -24,6 +24,7 @@ import { managementDto } from '../../src/modules/servers/management.js'
 import { consoleSessionExpiredCode } from '../../src/contracts/server-console.js'
 import { createQuote } from '../../src/modules/quotes/service.js'
 import { operationEmailHeaders } from '../operation-email-fixture.js'
+import { billingMailbox } from '../billing-mailbox.js'
 
 const { openSocket } = vi.hoisted(() => ({ openSocket: vi.fn() }))
 vi.mock('../../src/modules/servers/console-transport.js', () => ({ connectConsole: openSocket }))
@@ -885,40 +886,87 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect((await app.inject({ method: 'POST', url: `${url}/console`, payload: {}, ...browser })).statusCode).toBe(409)
   })
 
-  it('delivers one low-balance email per stage, skips crossed stages and resets after recovery', async () => {
+  it('delivers one low-balance email per stage, skips crossed stages and resets after recovery', async ({ onTestFinished }) => {
     const p = await buy()
     await activate(p)
     const now = new Date()
     await ctx.db.update(subscriptions).set({ nextInvoiceAt: new Date(now.getTime() + 3_600_000) })
       .where(eq(subscriptions.serverId, p.server.id))
     const group = (await loadFundingFleet(ctx.db, p.user.id)).groups[0]!
-    const deliver = vi.fn(async (_mail: { subject: string; text: string; to: string }) => 'accepted' as const)
+    const inbox = await billingMailbox()
+    onTestFinished(inbox.close)
+    const deliver = vi.fn(inbox.send)
     const messages = () => deliver.mock.calls.map(([mail]) => mail).filter(mail => mail.to === p.user.email)
-    const cover = async (hours: number) => {
+    const received = () => inbox.messages.filter(message => message.includes(p.user.email))
+    const cover = async (hours: number, dispatch = true) => {
       await ctx.db.update(wallets).set({ balanceRial: group.activeCostRial * hours }).where(eq(wallets.id, p.wallet.id))
       await ctx.db.transaction(async tx => {
         await tx.select({ id: users.id }).from(users).where(eq(users.id, p.user.id)).for('no key update')
         await warnLowBalance(tx, p.user.id, await loadFundingFleet(tx, p.user.id, true), now)
       })
-      await dispatchBillingEmails(ctx.db, deliver)
+      if (dispatch) await dispatchBillingEmails(ctx.db, deliver)
     }
     await cover(73)
     expect(messages()).toHaveLength(0)
+    expect(received()).toHaveLength(0)
     for (const hours of [71, 47, 23, 47, 23]) await cover(hours)
     expect(messages().map(mail => mail.subject)).toEqual([
       expect.stringContaining('۳ روز'), expect.stringContaining('۲ روز'), expect.stringContaining('۱ روز'),
     ])
     expect(messages().every(mail => mail.text.includes('/wallet') && mail.text.includes('fixture-server'))).toBe(true)
+    expect(received()).toHaveLength(3)
+    expect(new Set(messages().map(mail => mail.messageId)).size).toBe(3)
+    for (const mail of messages()) expect(received().some(message => message.includes(mail.messageId))).toBe(true)
     await cover(72)
     await cover(20)
     expect(messages()).toHaveLength(4)
     expect(messages().at(-1)?.subject).toContain('۱ روز')
     await cover(73)
+    await cover(71, false)
+    await cover(47, false)
+    await cover(20)
+    expect(received()).toHaveLength(5)
+    expect(messages().at(-1)?.subject).toContain('۱ روز')
+    await cover(73)
+    await cover(71, false)
+    await cover(72)
+    expect(received()).toHaveLength(5)
   })
 
-  it('queues the low-credit shutdown email only after delayed provider confirmation and delivers it once', async () => {
+  it('requires an observed stop before an operator can confirm a successful automatic shutdown receipt', async () => {
+    const purchase = await buy()
+    await activate(purchase)
+    const admin = await registerUser(ctx.db, { email: `billing-${randomUUID()}@fixture.test`, password: 'Fixture-customer-123!' })
+    await ctx.db.update(users).set({ role: 'super_admin' }).where(eq(users.id, admin.id))
+    const session = await createSession(ctx.db, admin.id, {})
+    const started = new Date(Date.now() - 60_000)
+    const [operation] = await ctx.db.insert(providerOperations).values({
+      provider: 'hetzner', kind: 'server_action', action: 'power_off', referenceType: 'server',
+      referenceId: purchase.server.id, businessKey: randomUUID(), status: 'unknown', attemptCount: 1,
+      createdAt: started, requestMetadata: { reason: 'low_balance', providerServerId: purchase.server.providerServerId },
+    }).returning()
+    const actionId = 700000 + purchase.providerId
+    actions.set(actionId, { id: actionId, command: 'stop_server', status: 'success',
+      started: started.toISOString(), finished: new Date().toISOString(), resources: [{ type: 'server', id: purchase.providerId }] })
+    const resolve = () => app.inject({ method: 'POST', headers: { authorization: `Bearer ${session.token}` },
+      url: `/api/admin/console/servers/${purchase.server.id}/legacy-power/${operation!.id}`,
+      payload: { actionId, note: 'Checked the owning project and power state' } })
+    const queued = () => ctx.db.query.billingNotificationEmails.findMany({ where: t => eq(t.userId, purchase.user.id) })
+    expect((await resolve()).statusCode).toBe(409)
+    expect(await queued()).toHaveLength(0)
+    machines.get(purchase.providerId)!.status = 'off'
+    expect((await resolve()).statusCode).toBe(200)
+    expect(await queued()).toHaveLength(1)
+    await dispatchBillingEmails(ctx.db, async () => 'accepted')
+  })
+
+  it('queues the low-credit shutdown email only after delayed provider confirmation and delivers it once', async ({ onTestFinished }) => {
+    const inbox = await billingMailbox()
+    onTestFinished(inbox.close)
+    const deliver = vi.fn(inbox.send)
     const p = await buy()
     await activate(p)
+    await ctx.db.update(wallets).set({ balanceRial: 1 }).where(eq(wallets.id, p.wallet.id))
     const op = await createServerActionOperation(ctx.db, p.server.id, 'power_off', { reason: 'low_balance', businessKey: randomUUID() })
     const queued = () => ctx.db.query.billingNotificationEmails.findMany({ where: t => eq(t.eventKey, `no-credit-stop:${op.id}`) })
     expect(await queued()).toHaveLength(0)
@@ -929,12 +977,15 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     machines.get(p.providerId)!.status = 'off'
     await handleServerSync(ctx, { serverId: p.server.id })
     expect(await queued()).toHaveLength(0)
+    await dispatchBillingEmails(ctx.db, deliver)
+    expect(inbox.messages).toHaveLength(0)
     actions.get(actionId)!.status = 'success'
     await Promise.all([handleServerSync(ctx, { serverId: p.server.id }), handleServerSync(ctx, { serverId: p.server.id })])
     expect(await queued()).toHaveLength(1)
-    const deliver = vi.fn(async () => 'accepted' as const)
     await Promise.all([dispatchBillingEmails(ctx.db, deliver), dispatchBillingEmails(ctx.db, deliver)])
     expect(deliver).toHaveBeenCalledOnce()
+    expect(inbox.messages).toHaveLength(1)
+    expect(inbox.messages[0]).toContain(p.user.email)
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ to: p.user.email,
       subject: expect.stringContaining('به‌دلیل کمبود اعتبار خاموش شد'), text: expect.stringContaining('/wallet') }))
   })
