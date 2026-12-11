@@ -63,7 +63,7 @@ export class HetznerClient {
     return data
   }
 
-  async pages(path: string, key: string): Promise<ApiObject[]> {
+  async pages(path: string, key: string, { requirePagination = false } = {}): Promise<ApiObject[]> {
     const result: ApiObject[] = []
     let page = 1
     const visited = new Set<number>()
@@ -75,6 +75,10 @@ export class HetznerClient {
       result.push(...data[key].map(object))
       const pagination = object(object(data.meta).pagination)
       const next = pagination.next_page
+      if (requirePagination && (pagination.page !== page || pagination.per_page !== 50 ||
+        (next !== null && next !== page + 1) || (next === null && pagination.total_entries != null && pagination.total_entries !== result.length))) {
+        throw new ProviderRetryableError('Hetzner did not provide complete pagination evidence')
+      }
       if (next === null || next === undefined) break
       if (typeof next !== 'number' || !Number.isSafeInteger(next) || next <= page) throw new ProviderRetryableError('Hetzner pagination was inconsistent')
       page = next
