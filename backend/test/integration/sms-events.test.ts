@@ -100,9 +100,10 @@ describe.skipIf(!dbAvailable)('durable SMS event producers and dispatcher (no re
     const covered = new Set(rows.map(r => r.key))
     expect([...covered].sort()).toEqual(Object.keys(PARSGREEN_TEMPLATES).sort())
     expect(rows.every(r => r.status === 'pending')).toBe(true)
-    await Promise.all([dispatchSms(ctx.db, send, 100), dispatchSms(ctx.db, send, 100)])
+    const readCredit = async () => 100_000
+    await Promise.all([dispatchSms(ctx.db, send, 100, readCredit), dispatchSms(ctx.db, send, 100, readCredit)])
     expect(send).toHaveBeenCalledTimes(rows.length)
-    await dispatchSms(ctx.db, send, 100)
+    await dispatchSms(ctx.db, send, 100, readCredit)
     expect(send).toHaveBeenCalledTimes(rows.length)
     expect((await ctx.db.query.smsOutbox.findMany()).every(r => r.status === 'accepted')).toBe(true)
     for (const row of rows) console.info(`SMS_MATRIX ${row.key}: committed -> one mocked acceptance; segments=${row.segments}`)

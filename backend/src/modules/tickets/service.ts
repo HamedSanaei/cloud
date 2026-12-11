@@ -1,5 +1,5 @@
 import { enqueueSms } from '../notifications/sms.js'
-import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm'
 import type { DbClient } from '../../db/index.js'
 import { servers, tickets, ticketReplies, users } from '../../db/schema.js'
 import { ConflictError, NotFoundError } from '../../lib/errors.js'
@@ -22,7 +22,7 @@ export async function listCustomerTickets(db: DbClient, userId: string, filters:
   const rows = await db.select({ ticket: tickets, unread: hasUnreadReply }).from(tickets)
     .where(and(eq(tickets.userId, userId), filters.status === 'all' ? undefined : eq(tickets.status, filters.status),
       filters.department === 'all' ? undefined : eq(tickets.department, filters.department),
-      filters.search ? containsSearch(tickets.title, filters.search) : undefined))
+      filters.search ? or(containsSearch(tickets.title, filters.search), eq(sql`${tickets.id}::text`, filters.search)) : undefined))
     .orderBy(desc(tickets.updatedAt), desc(tickets.id)).limit(filters.limit).offset(filters.offset)
   return rows.map(row => ticketToDto({ ...row.ticket, unread: row.unread }))
 }

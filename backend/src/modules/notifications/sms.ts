@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, eq, sql, lte } from 'drizzle-orm'
+import { and, eq, inArray, sql, lte } from 'drizzle-orm'
 import type { DbClient, DbOrTx } from '../../db/index.js'
 import { smsOutbox, smsPreferences } from '../../db/schema.js'
 import { SMS_CATALOG, smsKeys, renderSms, smsSegments, type SmsKey } from '../auth/parsgreen-templates.js'
@@ -7,6 +7,7 @@ import { maskMobile, normalizeIranMobile, sendParsGreenSms, sendSmsOtp } from '.
 import { AppError, ConflictError, ProviderRetryableError, ProviderUnknownError } from '../../lib/errors.js'
 import { writeAudit } from '../audit/service.js'
 import { getConfig } from '../../config.js'
+import { readParsGreenCreditRial } from './parsgreen-credit-provider.js'
 
 export const isAuthSms = (key: SmsKey) => SMS_CATALOG[key].group === 'احراز هویت'
 const hashPhone = (phone: string) => createHash('sha256').update(phone).digest('hex')
@@ -90,14 +91,16 @@ export async function smsAdminStatus(db: DbClient) {
   }
   return result
 }
-/** At-most-once dispatch. An orphaned sending claim is UNKNOWN, never auto-replayed. */
-export async function dispatchSms(db: DbClient, send = sendParsGreenSms, limit = 5) {
+const creditWaitStatuses = ['waiting_credit', 'waiting_credit_check'] as const
+
+/** At-most-once dispatch after possible provider acceptance. */
+export async function dispatchSms(db: DbClient, send = sendParsGreenSms, limit = 5, readCredit = readParsGreenCreditRial) {
   const expired = new Date(Date.now() - 5 * 60000)
   await db.update(smsOutbox).set({ status: 'unknown', finishedAt: new Date() }).where(and(eq(smsOutbox.status, 'sending'), lte(smsOutbox.attemptedAt, expired)))
   for (let i = 0; i < limit; i++) {
     const claimed = await db.transaction(async tx => {
       const [row] = await tx.select().from(smsOutbox)
-        .where(and(eq(smsOutbox.status, 'pending'), lte(smsOutbox.nextAttemptAt, new Date())))
+        .where(and(inArray(smsOutbox.status, ['pending', ...creditWaitStatuses]), lte(smsOutbox.nextAttemptAt, new Date())))
         .orderBy(smsOutbox.createdAt).for('update', { skipLocked: true }).limit(1)
       if (!row) return null
       await tx.update(smsOutbox).set({ status: 'sending', attemptedAt: new Date(), attempts: row.attempts + 1 }).where(eq(smsOutbox.id, row.id))
@@ -119,6 +122,18 @@ export async function dispatchSms(db: DbClient, send = sendParsGreenSms, limit =
       if (status) return
       let message: string
       try { message = renderSms(key, claimed.values) } catch { status = 'blocked_render'; return }
+      if (key === 'ticketReplied') {
+        // ParsGreen can accept a queue entry with zero credit and reject it later.
+        const credit = await readCredit().catch(() => null)
+        if (credit === null || !Number.isSafeInteger(credit) || credit < 0) {
+          status = 'waiting_credit_check'
+          return
+        }
+        if (credit === 0) {
+          status = 'waiting_credit'
+          return
+        }
+      }
       try {
         await send(phone, message, { stopOnUnknown: true })
         status = 'accepted' // No handset DLR exists in this API response.
@@ -128,9 +143,12 @@ export async function dispatchSms(db: DbClient, send = sendParsGreenSms, limit =
             : 'rejected'
       }
     })
-    await db.update(smsOutbox).set(status === 'pending'
-      ? { status, nextAttemptAt: new Date(Date.now() + 60_000 * 2 ** claimed.attempts) }
-      : { status, finishedAt: new Date() })
+    const waitingForCredit = status === 'waiting_credit' || status === 'waiting_credit_check'
+    const next = waitingForCredit ? { status, attempts: claimed.attempts, attemptedAt: claimed.attemptedAt,
+      nextAttemptAt: new Date(Date.now() + getConfig().PARSGREEN_CREDIT_CHECK_SECONDS * 1000) }
+      : status === 'pending' ? { status, nextAttemptAt: new Date(Date.now() + 60_000 * 2 ** claimed.attempts) }
+        : { status, finishedAt: new Date() }
+    await db.update(smsOutbox).set(next)
       .where(and(eq(smsOutbox.id, claimed.id), eq(smsOutbox.status, 'sending')))
   }
 }
