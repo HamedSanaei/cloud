@@ -244,6 +244,10 @@ interface Page<T> { items: T[]; total: number; page: number; pages: number }
 interface RenewalAlert {
   id: string; level: 'warn' | 'critical'; status: 'active' | 'acknowledged' | 'resolved'; code: string
   subscriptionId?: string; serverId?: string; dueAt?: string; lastPaidAt?: string; lastSeenAt: string; overduePeriods: number; fxAgeMs?: number
+  shutdown?: {
+    blockedAt: string; operationId?: string; action?: string; status?: string; startedAt?: string
+    providerState: string; syncedAt?: string
+  }
 }
 function RenewalAlerts() {
   const alerts = useApiQuery(() => get<RenewalAlert[]>('/renewal-alerts'))
@@ -254,7 +258,16 @@ function RenewalAlerts() {
     {alerts.error && <p role="alert">{alerts.error}</p>}
     {alerts.loading && <p role="status">در حال دریافت…</p>}
     {alerts.data?.map(item => <details key={item.id} className={`system-record ${item.level === 'critical' && item.status !== 'resolved' ? 'system-critical' : ''}`}>
-      <summary>{item.level === 'critical' ? 'خطرناک' : 'هشدار'} · {item.status === 'resolved' ? 'رفع‌شده' : item.status === 'acknowledged' ? 'مشاهده‌شده' : 'فعال'} · <bdi>{item.code}</bdi></summary>
+      <summary>{item.level === 'critical' ? 'خطرناک' : 'هشدار'} · {item.status === 'resolved' ? 'رفع‌شده' : item.status === 'acknowledged' ? 'مشاهده‌شده' : 'فعال'} · <bdi>{item.shutdown ? 'خاموشی خودکار به علت کمبود اعتبار تأیید نشده است' : item.code}</bdi></summary>
+      {item.shutdown && <>
+        <p>شروع کمبود اعتبار {date(item.shutdown.blockedAt)} · آخرین وضعیت ثبت‌شده نزد ارائه‌دهنده <bdi>{item.shutdown.providerState}</bdi> · {item.shutdown.syncedAt ? date(item.shutdown.syncedAt) : 'زمان همگام‌سازی نامشخص'}</p>
+        {item.shutdown.operationId && item.shutdown.startedAt ? <p>
+          {item.shutdown.action === 'reset_password' ? 'بازنشانی رمز' : <bdi>{item.shutdown.action}</bdi>} · <bdi>{item.shutdown.status}</bdi>
+          {' · سن عملیات هنگام بررسی '}{Math.floor((Date.parse(item.lastSeenAt) - Date.parse(item.shutdown.startedAt)) / 60000).toLocaleString('fa-IR')} دقیقه
+          {' · شناسهٔ عملیات '}<bdi>{item.shutdown.operationId}</bdi>
+        </p> : <p>عملیات خاموشی ثبت نشده است.</p>}
+        {item.serverId && <NavLink to={`/admin/servers/${item.serverId}`}>بررسی سرور</NavLink>}
+      </>}
       <p>آخرین مشاهده {date(item.lastSeenAt)}{item.fxAgeMs === undefined ? '' : ` · سن نرخ ${Math.floor(item.fxAgeMs / 60000).toLocaleString('fa-IR')} دقیقه`}</p>
       {item.subscriptionId && <p>اشتراک <bdi>{item.subscriptionId}</bdi> · سرور <bdi>{item.serverId || '—'}</bdi></p>}
       {item.dueAt && <p>اولین سررسید {date(item.dueAt)} · دوره‌های معوق {item.overduePeriods.toLocaleString('fa-IR')}</p>}

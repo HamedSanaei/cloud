@@ -8,6 +8,7 @@ import { writeAudit } from '../audit/service.js'
 import { getProvider } from '../providers/registry.js'
 import type { ProviderServerView } from '../providers/provider.interface.js'
 import { assertPowerOnFunding, loadFundingFleet, serverPowerPolicy } from '../billing/funding.js'
+import { resolveRenewalAlerts } from '../billing/renewal-alerts.js'
 
 export interface CreateServerRecordInput {
   userId: string
@@ -157,6 +158,10 @@ export async function updateServerFromView(db: DbOrTx, serverId: string, view: P
     }
     await tx.update(servers).set(update).where(eq(servers.id, serverId))
     await confirmedNoCreditStop(tx, server, view.state === 'suspended')
+    if (server.subscriptionId && server.billingPowerBlocked && server.status === 'active' &&
+      (view.state === 'suspended' || (view.state === 'active' && !billingBlocked))) {
+      await resolveRenewalAlerts(tx, server.subscriptionId + '.hourly_shutdown_unconfirmed')
+    }
     if (server.subscriptionId && (view.state === 'suspended' || (view.state === 'active' && !billingBlocked))) {
       // Hourly subscriptions do not keep charging while the provider proves the server is off.
       await tx.update(subscriptions).set({ status: view.state === 'active' ? 'active' : 'suspended', updatedAt: new Date() }).where(and(

@@ -919,6 +919,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
   it('queues the low-credit shutdown email only after delayed provider confirmation and delivers it once', async () => {
     const p = await buy()
     await activate(p)
+    await ctx.db.update(wallets).set({ balanceRial: 1 }).where(eq(wallets.id, p.wallet.id))
     const op = await createServerActionOperation(ctx.db, p.server.id, 'power_off', { reason: 'low_balance', businessKey: randomUUID() })
     const queued = () => ctx.db.query.billingNotificationEmails.findMany({ where: t => eq(t.eventKey, `no-credit-stop:${op.id}`) })
     expect(await queued()).toHaveLength(0)
@@ -937,5 +938,86 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect(deliver).toHaveBeenCalledOnce()
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ to: p.user.email,
       subject: expect.stringContaining('به‌دلیل کمبود اعتبار خاموش شد'), text: expect.stringContaining('/wallet') }))
+  })
+
+  async function blockedReset() {
+    const purchase = await buy()
+    await activate(purchase)
+    const serverId = purchase.server.id
+    const started = new Date(Date.now() - 60 * 60_000)
+    const [operation] = await ctx.db.insert(providerOperations).values({
+      provider: 'hetzner', kind: 'server_management', action: 'reset_password', referenceType: 'server',
+      referenceId: serverId, businessKey: randomUUID(), status: 'unknown', attemptCount: 1,
+      requestMetadata: { providerServerId: purchase.server.providerServerId },
+      createdAt: started, updatedAt: new Date(started.getTime() + 30_000),
+    }).returning()
+    await ctx.db.update(wallets).set({ balanceRial: 1 }).where(eq(wallets.id, purchase.wallet.id))
+    const [subscription] = await ctx.db.update(subscriptions).set({ currentPeriodEnd: started, nextInvoiceAt: started })
+      .where(eq(subscriptions.serverId, serverId)).returning()
+    const sync = () => handleServerSync(ctx, { serverId })
+    const stops = async () => (await ctx.db.query.providerOperations.findMany({ where: t => eq(t.referenceId, serverId) }))
+      .filter(item => item.action === 'power_off')
+    const alert = () => ctx.db.query.settings.findFirst({
+      where: t => eq(t.key, `billing.renewal-alert.${subscription!.id}.hourly_shutdown_unconfirmed`),
+    })
+    await handleRenewalSweep(ctx)
+    expect(await stops()).toHaveLength(0)
+    expect(await alert()).toBeUndefined()
+    await ctx.db.update(servers).set({ billingPowerBlockedAt: new Date(Date.now() - 20 * 60_000) }).where(eq(servers.id, serverId))
+    return { purchase, serverId, started, operation: operation!, sync, stops, alert }
+  }
+
+  it('alerts on an uncertain reset and stops once only after matching terminal evidence and a fresh funding check', async () => {
+    const { purchase, serverId, started, operation, sync, stops, alert } = await blockedReset()
+    const evidence = { id: 900000 + purchase.providerId, command: 'reset_password', status: 'running',
+      started: started.toISOString(), resources: [{ type: 'server', id: purchase.providerId }] }
+    actions.set(evidence.id, evidence)
+    await sync()
+    await handleRenewalSweep(ctx)
+    expect(await stops()).toHaveLength(0)
+    expect((await alert())?.value).toMatchObject({ status: 'active', serverId, shutdown: {
+      operationId: operation.id, startedAt: started.toISOString(), status: 'unknown', providerState: 'active',
+    } })
+    actions.set(evidence.id, { ...evidence, status: 'success', finished: new Date(started.getTime() + 5_000).toISOString() })
+    await Promise.all([sync(), sync()])
+    expect(await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, operation.id) }))
+      .toMatchObject({ status: 'succeeded', responseMetadata: { actionId: evidence.id } })
+    await Promise.all([handleRenewalSweep(ctx), handleRenewalSweep(ctx)])
+    const operations = await stops()
+    expect(operations).toHaveLength(1)
+    const dispatch = () => handleServerAction(ctx, { serverId, operationId: operations[0]!.id, action: 'power_off' })
+    await Promise.all([dispatch(), dispatch()])
+    expect(calls.filter(call => call.method === 'POST' && call.path.startsWith(`/servers/${purchase.providerId}/actions/`))
+      .map(call => call.path)).toEqual([`/servers/${purchase.providerId}/actions/poweroff`])
+    const server = () => ctx.db.query.servers.findFirst({ where: t => eq(t.id, serverId) })
+    expect((await server())?.status).toBe('active')
+    const receipt = (await stops())[0]!.responseMetadata as { actionId: number }
+    actions.get(receipt.actionId)!.status = 'success'
+    machines.get(purchase.providerId)!.status = 'off'
+    await sync()
+    expect((await server())?.status).toBe('suspended')
+    expect((await alert())?.value).toMatchObject({ status: 'resolved' })
+    expect((await ctx.db.query.wallets.findFirst({ where: t => eq(t.id, purchase.wallet.id) }))?.balanceRial).toBe(1)
+  })
+
+  it('keeps an empty history unresolved and cancels the recovered shutdown if the wallet is topped up before dispatch', async () => {
+    const { purchase, serverId, started, operation, sync, stops, alert } = await blockedReset()
+    await sync()
+    await handleRenewalSweep(ctx)
+    expect(await stops()).toHaveLength(0)
+    const creationId = 800000 + purchase.providerId
+    actions.set(creationId, { id: creationId, command: 'create_server', status: 'success',
+      started: new Date(started.getTime() - 60_000).toISOString(), finished: new Date(started.getTime() - 30_000).toISOString(),
+      resources: [{ type: 'server', id: purchase.providerId }] })
+    await sync()
+    expect(await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, operation.id) }))
+      .toMatchObject({ status: 'failed', responseMetadata: { recoveryEvidence: { type: 'exhaustive_no_dispatch' } } })
+    await handleRenewalSweep(ctx)
+    const [stop] = await stops()
+    await ctx.db.update(wallets).set({ balanceRial: 100000000 }).where(eq(wallets.id, purchase.wallet.id))
+    await handleServerAction(ctx, { serverId, operationId: stop!.id, action: 'power_off' })
+    expect((await stops())[0]?.status).toBe('failed')
+    expect((await alert())?.value).toMatchObject({ status: 'resolved' })
+    expect(calls.some(call => call.method === 'POST' && call.path === `/servers/${purchase.providerId}/actions/poweroff`)).toBe(false)
   })
 })

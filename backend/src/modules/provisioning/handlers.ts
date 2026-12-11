@@ -44,6 +44,7 @@ import { applyWalletTransaction, getWallet } from '../wallets/service.js'
 import type { CloudQueues } from '../../jobs/queue.js'
 import type { ProviderBillingOption, ProviderServerView, RecoveryResult } from '../providers/provider.interface.js'
 import { assertPowerOnFunding, loadFundingFleet, warnLowBalance } from '../billing/funding.js'
+import { reconcileBlockingPasswordReset, shutdownReviewDelayMs } from '../servers/power-reconciliation.js'
 import { findBlockingManagementOperation, handleCustomerOperation, isOrphanedPowerOperation, notifyDelayedOperations, reconcileCustomerOperations, recordOperationFailure } from '../servers/management.js'
 import { advancePrimaryIpv4 } from '../servers/primary-ip-operation.js'
 import { replacePrimaryIpv4 } from '../servers/primary-ip-request.js'
@@ -593,8 +594,13 @@ export async function handleServerSync(ctx: HandlerContext, data: { serverId?: s
     }
     const view = await getProvider(server.provider).getServer(server.providerServerId)
     if (view.state === 'active' && !server.subscriptionId) await finishServerActivation(db, server.id, view)
-    if (server.provider === 'hetzner') await updateServerFromView(db, server.id, view, server)
-    else await syncLegacyPowerState(db, server, view)
+    if (server.provider === 'hetzner') {
+      await updateServerFromView(db, server.id, view, server)
+      if (server.billingPowerBlocked && view.state === 'active') {
+        const blocking = await findBlockingManagementOperation(db, server.id)
+        if (blocking?.action === 'reset_password') await reconcileBlockingPasswordReset(db, server, blocking)
+      }
+    } else await syncLegacyPowerState(db, server, view)
     return { status: 'synced' }
   } finally {
     await notifyDelayedOperations(db, server)
@@ -973,6 +979,21 @@ async function protectHourlyServers(ctx: HandlerContext): Promise<Set<string>> {
           const inFlight = fleet.operations.find((operation) => operation.referenceId === member.server.id)
           let blockedAt = member.server.billingPowerBlockedAt ?? now
           await tx.update(servers).set({ billingPowerBlocked: true, billingPowerBlockedAt: blockedAt }).where(eq(servers.id, member.server.id))
+          if (now.getTime() - blockedAt.getTime() >= shutdownReviewDelayMs) {
+            const blocker = inFlight ?? await tx.query.providerOperations.findFirst({
+              where: t => eq(t.businessKey, `low-balance:${member.server.id}:${blockedAt.toISOString()}`),
+            })
+            await observeRenewalAlert(tx, {
+              code: 'hourly_shutdown_unconfirmed', serverId: member.server.id,
+              subscriptionId: member.subscription.id, dueAt: member.subscription.currentPeriodEnd.toISOString(),
+              shutdown: {
+                blockedAt: blockedAt.toISOString(), operationId: blocker?.id, action: blocker?.action,
+                status: blocker?.status, startedAt: blocker?.createdAt.toISOString(),
+                providerState: member.server.lastSyncedAt ? member.server.status : 'unknown',
+                syncedAt: member.server.lastSyncedAt?.toISOString(),
+              },
+            })
+          }
           if (inFlight && (inFlight.action !== 'power_off' || inFlight.status === 'unknown')) {
             if (inFlight.status !== 'pending') continue
             const [cancelled] = await tx.update(providerOperations).set({
