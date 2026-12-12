@@ -9,7 +9,6 @@ import { createSession, registerUser } from '../../src/modules/auth/service.js'
 import { ensureDefaultWallet } from '../../src/modules/wallets/service.js'
 import { dispatchTicketReplyEmails, ticketReplyMessage } from '../../src/modules/tickets/email.js'
 import { dispatchSms, smsPreference, updateSmsPreference } from '../../src/modules/notifications/sms.js'
-import { ProviderRetryableError } from '../../src/lib/errors.js'
 import { dbAvailable, getTestContext, testLogger, truncateAll } from '../helpers.js'
 
 const merchant = '11111111-1111-4111-8111-111111111111' // Synthetic, never sent to a real gateway.
@@ -327,7 +326,7 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
     expect((await app.inject({ method: 'POST', url: '/api/tickets', headers: a.headers, payload: ticket })).statusCode).toBe(404)
   })
 
-  it('delivers the email while a verified ticket SMS retries without repeating the email', async () => {
+  it('delivers the email once while ticket SMS waits for valid credit and sends once after top-up', async () => {
     const owner = await account(), admin = await account(true)
     const mobile = '+989122000001'
     await ctx.db.update(users).set({ emailVerifiedAt: new Date(), mobile, mobileVerifiedAt: new Date() }).where(eq(users.id, owner.user.id))
@@ -347,19 +346,32 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
       expect((await app.inject(request)).statusCode).toBe(200)
       const conversation = await app.inject({ url: `/api/tickets/${ticketId}`, headers: owner.headers })
       const replyId = conversation.json().data.replies.at(-1).id
+      const matches = (headers: typeof owner.headers) => app.inject({ url: `/api/tickets?search=${ticketId.toUpperCase()}`, headers })
+      expect((await matches(owner.headers)).json().data).toEqual([expect.objectContaining({ id: ticketId })])
+      expect((await matches(admin.headers)).json().data).toEqual([])
       const mail = vi.fn(async (_to: string, _ticket: string, _reply: string) => 'accepted' as const)
-      const sms = vi.fn<NonNullable<Parameters<typeof dispatchSms>[1]>>()
-        .mockRejectedValueOnce(new ProviderRetryableError('Fixture known rejection')).mockResolvedValue({})
-      await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), dispatchSms(ctx.db, sms)])
+      const sms = vi.fn<NonNullable<Parameters<typeof dispatchSms>[1]>>().mockResolvedValue({})
+      const readCredit = vi.fn<() => Promise<number>>().mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('credit check unavailable')).mockResolvedValue(100_000)
+      const sendSms = () => dispatchSms(ctx.db, sms, 5, readCredit)
+      await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), sendSms()])
       expect(mail).toHaveBeenCalledExactlyOnceWith(owner.user.email, ticketId, replyId)
-      expect(sms).toHaveBeenCalledTimes(1)
+      expect(sms).not.toHaveBeenCalled()
       const smsEvent = `ticket-reply:${replyId}`
-      await ctx.db.update(smsOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(smsOutbox.eventId, smsEvent))
-      await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), dispatchSms(ctx.db, sms)])
+      const matchingSms = () => ctx.db.query.smsOutbox.findMany({ where: t => eq(t.eventId, smsEvent) })
+      const makeDue = () => ctx.db.update(smsOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(smsOutbox.eventId, smsEvent))
+      expect(await matchingSms()).toEqual([expect.objectContaining({ status: 'waiting_credit', attempts: 0, attemptedAt: null })])
+      await sendSms()
+      expect(readCredit).toHaveBeenCalledTimes(1)
+      await makeDue()
+      await sendSms()
+      expect(await matchingSms()).toEqual([expect.objectContaining({ status: 'waiting_credit_check', attempts: 0, attemptedAt: null })])
+      expect(sms).not.toHaveBeenCalled()
+      await makeDue()
+      await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), sendSms(), sendSms()])
+      await sendSms()
       expect(mail).toHaveBeenCalledTimes(1)
-      expect(sms).toHaveBeenCalledTimes(2)
-      expect(await ctx.db.query.smsOutbox.findMany({ where: t => eq(t.eventId, smsEvent) }))
-        .toEqual([expect.objectContaining({ status: 'accepted', attempts: 2 })])
+      expect(sms).toHaveBeenCalledExactlyOnceWith(mobile, expect.stringContaining(ticketId), { stopOnUnknown: true })
+      expect(await matchingSms()).toEqual([expect.objectContaining({ status: 'accepted', attempts: 1 })])
       const message = ticketReplyMessage('https://example.test', ticketId, replyId)
       const url = `https://example.test/tickets?ticket=${ticketId}`
       expect(message.text).toContain(url)

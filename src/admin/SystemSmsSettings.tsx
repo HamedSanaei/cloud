@@ -17,6 +17,7 @@ const labels: Record<string, string> = {
   skipped_disabled: 'خاموش؛ ارسال نمی‌شود', blocked_approval: 'مسدود: تأیید الگوی پویا موجود نیست', blocked_approval_revision: 'مسدود: متن الگو تغییر کرده و تأیید مجدد لازم است', development: 'شبیه‌سازی توسعه؛ پیامک واقعی ارسال نشده', blocked_configuration: 'مسدود: سرویس ارسال آماده نیست',
   blocked_not_implemented: 'مسدود: مسیر رویداد آماده نیست', skipped_recipient: 'شمارهٔ تأییدشده موجود نیست یا تغییر کرده', blocked_render: 'متغیر نامعتبر',
   pending: 'در صف', sending: 'در حال ارسال', accepted: 'پذیرفته‌شده توسط پارس‌گرین؛ تحویل گوشی تأیید نشده',
+  waiting_credit: 'در انتظار شارژ اعتبار پارس‌گرین', waiting_credit_check: 'در انتظار بررسی اعتبار پارس‌گرین',
 }
 export function SystemSmsSettings() {
   const query = useApiQuery(async () => (await apiGet<{ data: SmsRow[] }>('/admin/settings/sms')).data)

@@ -57,3 +57,22 @@ it('shows translated ticket cells, searches the server history and acknowledges 
   await waitFor(() => expect(screen.queryByText('پاسخ خوانده‌نشده')).toBeNull())
   expect(calls).toEqual([{ replyIds: ['fixture-reply'] }])
 })
+
+it('finds the ticket by the full reference copied from its SMS when history is filtered locally', async () => {
+  const id = '11111111-2222-4333-8444-aaaaaaaaaaaa'
+  const row = { id, title: 'Ticket from SMS', status: 'answered', department: 'technical' }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const { pathname } = new URL(url, 'https://fixture.test')
+    if (pathname.endsWith('/summary')) return Response.json({ data: { total: 2, answered: 1 } })
+    if (pathname.endsWith(`/${id}`)) return Response.json({ data: { ...row, replies: [{ id: 'from-sms', body: 'Matching answer', createdAt: '2026-11-19T12:00:00Z' }] } })
+    return Response.json({ data: [row, { ...row, id: 'different-ticket', title: 'Other ticket' }] })
+  }))
+  render(<MemoryRouter><ToastProvider><TicketsPage /></ToastProvider></MemoryRouter>)
+  const user = userEvent.setup()
+  await screen.findByText('Other ticket')
+  await user.click(screen.getByPlaceholderText('جستجو در تیکت‌ها با عنوان یا شناسه'))
+  await user.paste(id.toUpperCase())
+  expect(screen.queryByText('Other ticket')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'مشاهده تیکت' }))
+  expect(await screen.findByText('Matching answer')).toBeTruthy()
+})

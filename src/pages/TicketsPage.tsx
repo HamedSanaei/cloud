@@ -59,7 +59,7 @@ export function TicketsPage() {
     const items = tickets.data?.items ?? []
     if (tickets.data?.pagination) return items
     return items.filter((ticket) => {
-      const matchesQuery = !queryText || normalizeSearchText(ticket.title).includes(queryText)
+      const matchesQuery = !queryText || ticket.id === queryText || normalizeSearchText(ticket.title).includes(queryText)
       const matchesStatus = status === 'all' || ticket.status === status
       const matchesDepartment = department === 'all' || ticket.department === department
       return matchesQuery && matchesStatus && matchesDepartment
@@ -112,7 +112,7 @@ export function TicketsPage() {
       <FilterPanel
         query={query}
         onQueryChange={value => { setQuery(value); resetPage() }}
-        placeholder="جستجو در تیکت‌ها..."
+        placeholder="جستجو در تیکت‌ها با عنوان یا شناسه"
         onReset={() => { setQuery(''); setStatus('all'); setDepartment('all'); resetPage() }}
       >
         <Select aria-label="وضعیت" value={status} onChange={(event) => { setStatus(event.target.value); resetPage() }}>
