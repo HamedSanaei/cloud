@@ -298,6 +298,7 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
     await dispatchTicketReplyEmails(ctx.db, deliver)
     await dispatchTicketReplyEmails(ctx.db, deliver)
     expect(deliver).toHaveBeenCalledTimes(2)
+    expect(deliver.mock.calls[1]).toEqual(deliver.mock.calls[0])
     expect(await ctx.db.query.ticketReplyEmails.findFirst({ where: t => eq(t.replyId, replyId) })).toMatchObject({ status: 'accepted', attempts: 2 })
     expect((await post(adminPath + '/action', admin, { requestId: randomUUID(), close: true })).json().data.status).toBe('closed')
     expect((await post(customerPath + '/replies', owner, { ...message, requestId: randomUUID() })).statusCode).toBe(409)
@@ -349,12 +350,13 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
       const matches = (headers: typeof owner.headers) => app.inject({ url: `/api/tickets?search=${ticketId.toUpperCase()}`, headers })
       expect((await matches(owner.headers)).json().data).toEqual([expect.objectContaining({ id: ticketId })])
       expect((await matches(admin.headers)).json().data).toEqual([])
-      const mail = vi.fn(async (_to: string, _ticket: string, _reply: string) => 'accepted' as const)
+      const mail = vi.fn(async (_to: string, _ticket: string, _reply: string, _createdAt: Date) => 'accepted' as const)
       const sms = vi.fn<NonNullable<Parameters<typeof dispatchSms>[1]>>().mockResolvedValue({})
       const readCredit = vi.fn<() => Promise<number>>().mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('credit check unavailable')).mockResolvedValue(100_000)
       const sendSms = () => dispatchSms(ctx.db, sms, 5, readCredit)
       await Promise.all([dispatchTicketReplyEmails(ctx.db, mail), sendSms()])
-      expect(mail).toHaveBeenCalledExactlyOnceWith(owner.user.email, ticketId, replyId)
+      const saved = (await ctx.db.query.ticketReplies.findFirst({ where: t => eq(t.id, replyId) }))!
+      expect(mail).toHaveBeenCalledExactlyOnceWith(owner.user.email, ticketId, replyId, saved.createdAt)
       expect(sms).not.toHaveBeenCalled()
       const smsEvent = `ticket-reply:${replyId}`
       const matchingSms = () => ctx.db.query.smsOutbox.findMany({ where: t => eq(t.eventId, smsEvent) })
@@ -372,7 +374,7 @@ describe.skipIf(!dbAvailable)('site wallet gateway and ticket ownership integrat
       expect(mail).toHaveBeenCalledTimes(1)
       expect(sms).toHaveBeenCalledExactlyOnceWith(mobile, expect.stringContaining(ticketId), { stopOnUnknown: true })
       expect(await matchingSms()).toEqual([expect.objectContaining({ status: 'accepted', attempts: 1 })])
-      const message = ticketReplyMessage('https://example.test', ticketId, replyId)
+      const message = ticketReplyMessage('https://example.test', ticketId, replyId, saved.createdAt)
       const url = `https://example.test/tickets?ticket=${ticketId}`
       expect(message.text).toContain(url)
       expect(message.html.split(`href="${url}"`)).toHaveLength(3)

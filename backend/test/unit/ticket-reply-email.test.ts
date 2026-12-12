@@ -6,9 +6,18 @@ it('builds the same ticket URL in both MIME alternatives without requiring image
   const ticketId = 'd2f36f19-b103-482d-90ee-187c72df579f'
   const replyId = 'f124f397-2624-4dae-8f41-b513647cad3b'
   const destination = `https://example.test/tickets?ticket=${ticketId}`
-  const message = ticketReplyMessage('https://example.test', ticketId, replyId)
+  const saved = new Date('2026-12-12T04:47:19Z')
+  const message = ticketReplyMessage('https://example.test', ticketId, replyId, saved)
 
-  expect(message.subject).toBe('پاسخ جدید پشتیبانی پارس‌سرور')
+  expect(message.subject).toMatch(/^پاسخ جدید پشتیبانی پارس‌سرور · ۲۱ آذر ۱۴۰۵.*۰?۸:۱۷:۱۹/)
+  const stamp = message.subject.split(' · ')[1]!
+  expect(message.text).toContain(stamp)
+  expect(message.html).toContain(stamp)
+  expect(ticketReplyMessage('https://example.test', ticketId, replyId, saved)).toEqual(message)
+  const next = ticketReplyMessage('https://example.test', ticketId, 'another-reply', new Date(+saved + 1000))
+  expect(next.subject).not.toBe(message.subject)
+  expect(next.html).not.toBe(message.html)
+  expect(next.text).not.toBe(message.text)
   expect(message.text.split('\n').at(-1)).toBe(destination)
   expect([...message.html.matchAll(/href="([^"]*)"/g)].map(link => link[1])).toEqual([destination, destination])
   expect(message.html).toContain('<html lang="fa" dir="rtl">')
