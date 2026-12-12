@@ -42,7 +42,9 @@ export async function resolveLegacyPowerOperation(db: DbClient, server: Server, 
 
   const { view, candidates } = await inspectLegacyPowerOperation(server, operation, input.actionId)
   const [evidence] = candidates
+  const automaticStop = operation.action === 'power_off' && (operation.requestMetadata as { reason?: string } | null)?.reason === 'low_balance'
   if (candidates.length !== 1 || !evidence?.finishedAt || evidence.status === 'running' ||
+    (automaticStop && evidence.status === 'success' && view.state !== 'suspended') ||
     (view.state !== 'active' && view.state !== 'suspended')) {
     throw new ConflictError('رسید نهایی منطبق و وضعیت پایدار سرور تأیید نشد. عملیات همچنان نیازمند بررسی است.')
   }
