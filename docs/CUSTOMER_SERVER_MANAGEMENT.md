@@ -162,13 +162,15 @@ New additive migration: `backend/drizzle/0010_customer-server-management.sql`, m
 6. Verify a dedicated authorized resource with explicit operator approval for any actual power/rebuild/delete action. Check the paid ledger before/after and cancellation only on proven absence. None of these live actions are authorized by this task.
 7. Roll back application images if necessary while retaining the additive schema and financial audit records; never drop the migration or recover old transient grants merely to roll back UI code.
 
+## Backup visibility
+
+`GET /servers/:id/backups` provides a read-only view for the owner of a ready Hetzner server. It reads the current schedule and available Backup images from the owning project. The server identity must match and each image must be of type `backup` with `bound_to` equal to the provider server ID. The response includes `state`, `windowUtc`, and available image IDs and creation timestamps. An explicit null schedule means disabled, and an omitted or malformed schedule means unknown. A failed or incomplete lookup produces an error for retry in the UI. Backups cover the server disk and exclude attached Volumes. [Hetzner Cloud API](https://docs.hetzner.cloud/reference/cloud) · [Hetzner Backups and Snapshots](https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/)
+
 ## Acceptance boundaries
 
 Implemented and mock/integration-tested: provisioning correlation/visibility, conservative lifecycle toasts, core power commands, resize, rebuild submission/image validation, one-time credentials, console authorization/relay, deletion reconciliation and renewal fencing, rescue/ISO detach/protection.
 
-`GET /servers/:id/backups` provides a read-only view for the owner of a ready Hetzner server. It reads the current schedule and available Backup images from the owning project. The server identity must match and each image must be of type `backup` with `bound_to` equal to the provider server ID. The response includes `state`, `windowUtc`, and available image IDs and creation timestamps. An explicit null schedule means disabled, and an omitted or malformed schedule means unknown. A failed or incomplete lookup produces an error for retry in the UI. Backups cover the server disk and exclude attached Volumes. [Hetzner Cloud API](https://docs.hetzner.cloud/reference/cloud) · [Hetzner Backups and Snapshots](https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/)
-
-Snapshot creation and restoration, Backup activation and restoration, volume mutations, firewall/private-network/floating-IP mutations, and new ISO attachment require reviewed ownership, pricing and retention policies before customer controls can be enabled. Attached resource IDs and status are read-only.
+Explicitly unavailable (not simulated working): customer creation/restoration/deletion of snapshots and backups, volume mutations, firewall/private-network/floating-IP mutations and new ISO attachment. Their independent ownership, pricing and retention policy are absent in the current storefront schema; project-wide inventory is not proof of customer authorization. Attached resource IDs/status are read-only. These capabilities require a separately reviewed ownership/billing model before customer mutations can be enabled.
 
 Provider does not supply a traffic-period boundary in the inspected server response; UI says unavailable. Real provider permission availability and real console connectivity have not been live-tested. Shared-platform endpoints are contract-tested/mocked, not newly deployed. Therefore #17 remains open for these acceptance decisions and authorized live validation. #18 has automated coverage and local visual QA, but full independent acceptance/sign-off is not claimed.
 
