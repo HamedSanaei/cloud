@@ -6,7 +6,8 @@ import { AppError, ConflictError, ForbiddenError, InsufficientFundsError, NotFou
 import type { SessionUser } from '../auth/service.js'
 import type { ProviderServerView } from '../providers/provider.interface.js'
 import { writeAudit } from '../audit/service.js'
-import { assertPowerOnFunding } from '../billing/funding.js'
+import { assertPowerOnFunding, loadFundingFleet } from '../billing/funding.js'
+import { resolveRenewalAlerts } from '../billing/renewal-alerts.js'
 import { getProvider } from '../providers/registry.js'
 import { managementActions, type ManagementAction } from '../providers/customer.interface.js'
 import { hetznerCommands } from '../providers/hetzner/customer.js'
@@ -186,6 +187,20 @@ export async function handleCustomerOperation(db: DbClient, operationId: string)
     if (!current || current.terminatedAt || (action !== 'delete' && current.terminationState && current.terminationState !== 'delete_failed')) {
       await recordOperationFailure(tx, server, operation, 'server is terminating', 'failed', ['pending'])
       return false
+    }
+    if (action === 'power_off' && (operation.requestMetadata as { reason?: string })?.reason === 'low_balance') {
+      const fleet = await loadFundingFleet(tx, current.userId, true)
+      if (!fleet.operations.some(item => item.id === operation.id && item.status === 'pending')) return false
+      const group = fleet.groups.find(item => item.members.some(member => member.server.id === current.id))
+      if (current.providerServerId !== server.providerServerId || current.status !== 'active' ||
+        !group || group.balanceRial >= group.runningCostRial) {
+        await recordOperationFailure(tx, current, operation, 'automatic shutdown no longer required', 'failed', ['pending'])
+        if (current.status === 'active' && group && group.balanceRial >= group.runningCostRial) {
+          await tx.update(servers).set({ billingPowerBlocked: false, billingPowerBlockedAt: null }).where(eq(servers.id, current.id))
+          if (current.subscriptionId) await resolveRenewalAlerts(tx, current.subscriptionId + '.hourly_shutdown_unconfirmed')
+        }
+        return false
+      }
     }
     if (['power_on', 'reboot', 'reset'].includes(action)) {
       try { await assertPowerOnFunding(tx, current) } catch (error) {

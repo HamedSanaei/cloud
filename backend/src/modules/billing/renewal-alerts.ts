@@ -7,7 +7,13 @@ import { euroRefreshIntervalMs, fxMaxAgeMs } from '../pricing/service.js'
 
 const prefix = 'billing.renewal-alert.'
 const hourMs = 3_600_000
-type AlertDetails = { subscriptionId?: string; serverId?: string | null; dueAt?: string; code: string; fxAgeMs?: number }
+type AlertDetails = {
+  subscriptionId?: string; serverId?: string | null; dueAt?: string; code: string; fxAgeMs?: number
+  shutdown?: {
+    blockedAt: string; operationId?: string; action?: string | null; status?: string; startedAt?: string
+    providerState: string; syncedAt?: string
+  }
+}
 type RenewalAlert = AlertDetails & {
   id: string; level: 'warn' | 'critical'; status: 'active' | 'acknowledged' | 'resolved'
   createdAt: string; lastSeenAt: string; actorId?: string; actedAt?: string; lastPaidAt?: string; overduePeriods: number
