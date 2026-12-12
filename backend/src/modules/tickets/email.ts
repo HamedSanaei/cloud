@@ -17,15 +17,22 @@ export async function enqueueTicketReplyEmail(db: DbOrTx, replyId: string, userI
   await db.insert(ticketReplyEmails).values({ replyId, recipientHash: hash(user.email) }).onConflictDoNothing()
 }
 
-export function ticketReplyMessage(frontendUrl: string, ticketId: string, replyId: string) {
+// Identical notifications can be collapsed as quoted text in Gmail. Use the
+// saved reply time so a retry renders the same subject and card.
+const replyTime = new Intl.DateTimeFormat('fa-IR', {
+  timeZone: 'Asia/Tehran', calendar: 'persian', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
+})
+
+export function ticketReplyMessage(frontendUrl: string, ticketId: string, replyId: string, createdAt: Date) {
   const link = new URL('/tickets', frontendUrl)
   link.searchParams.set('ticket', ticketId)
   const href = link.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const title = 'پاسخ جدید پشتیبانی'
   const body = 'پشتیبانی پارس‌سرور به تیکت شما پاسخ داد.'
+  const stamp = replyTime.format(createdAt)
   return {
-    subject: `${title} پارس‌سرور`,
-    text: `${body}\n\nمشاهدهٔ پاسخ در پنل\n${link.href}`,
+    subject: `${title} پارس‌سرور · ${stamp}`,
+    text: `${body}\n${stamp} به وقت تهران\n\nمشاهدهٔ پاسخ در پنل\n${link.href}`,
     html: `<!doctype html>
 <html lang="fa" dir="rtl">
   <head>
@@ -39,7 +46,8 @@ export function ticketReplyMessage(frontendUrl: string, ticketId: string, replyI
           <tr><td align="right" dir="rtl" style="padding:24px 22px;text-align:right">
             <p style="margin:0 0 12px;${replyFont};color:#1751a0;font-size:14px;line-height:23px;font-weight:600">پارس‌سرور</p>
             <h1 style="margin:0 0 6px;${replyFont};color:#172842;font-size:21px;line-height:33px;font-weight:600">${title}</h1>
-            <p style="margin:0 0 18px;${replyFont};color:#36475e;font-size:16px;line-height:28px;font-weight:400">${body}</p>
+            <p style="margin:0 0 4px;${replyFont};color:#36475e;font-size:16px;line-height:28px;font-weight:400">${body}</p>
+            <p style="margin:0 0 18px;${replyFont};color:#52647e;font-size:14px;line-height:24px">${stamp} به وقت تهران</p>
             <table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0">
               <tr><td align="center" bgcolor="#1f5bd0" style="background-color:#1f5bd0;border-radius:8px">
                 <a href="${href}" style="display:block;padding:10px 16px;border-radius:8px;background-color:#1f5bd0;${replyFont};color:#ffffff;font-size:15px;line-height:24px;font-weight:600;text-decoration:none">مشاهدهٔ پاسخ در پنل</a>
@@ -56,8 +64,8 @@ export function ticketReplyMessage(frontendUrl: string, ticketId: string, replyI
   }
 }
 
-async function sendTicketReplyEmail(to: string, ticketId: string, replyId: string) {
-  return sendNotificationEmail({ to, ...ticketReplyMessage(getConfig().FRONTEND_URL, ticketId, replyId) })
+async function sendTicketReplyEmail(to: string, ticketId: string, replyId: string, createdAt: Date) {
+  return sendNotificationEmail({ to, ...ticketReplyMessage(getConfig().FRONTEND_URL, ticketId, replyId, createdAt) })
 }
 
 export async function dispatchTicketReplyEmails(db: DbClient, send = sendTicketReplyEmail) {
@@ -73,11 +81,12 @@ export async function dispatchTicketReplyEmails(db: DbClient, send = sendTicketR
       return row
     })
     if (!claim) return
-    const [recipient] = await db.select({ email: users.email, verified: users.emailVerifiedAt, status: users.status, ticketId: tickets.id })
+    const [recipient] = await db.select({ email: users.email, verified: users.emailVerifiedAt, status: users.status,
+      ticketId: tickets.id, createdAt: ticketReplies.createdAt })
       .from(ticketReplies).innerJoin(tickets, eq(tickets.id, ticketReplies.ticketId)).innerJoin(users, eq(users.id, tickets.userId))
       .where(eq(ticketReplies.id, claim.replyId))
     const result = recipient?.status === 'active' && recipient.verified && hash(recipient.email) === claim.recipientHash
-      ? await send(recipient.email, recipient.ticketId, claim.replyId) : 'skipped_recipient'
+      ? await send(recipient.email, recipient.ticketId, claim.replyId, recipient.createdAt) : 'skipped_recipient'
     const retry = result === 'retry' && claim.attempts < 3
     await db.update(queue).set({ status: retry ? 'pending' : result === 'retry' ? 'rejected' : result, updatedAt: new Date(),
       ...(retry ? { nextAttemptAt: new Date(Date.now() + 60_000 * 2 ** claim.attempts) } : {}),
