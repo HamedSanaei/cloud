@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { EventEmitter, once } from 'node:events'
 import { Socket } from 'node:net'
@@ -13,8 +13,10 @@ import { creditWallet, ensureDefaultWallet } from '../../src/modules/wallets/ser
 import { syncProviderCatalog, enableAllOffersForSale, findOfferByProductAndLocation } from '../../src/modules/catalog/service.js'
 import { euroMarketSource, setFxRate } from '../../src/modules/pricing/service.js'
 import { handleProvision, handleReconcile, handleRenewalSweep, handleServerAction, handleServerSync } from '../../src/modules/provisioning/handlers.js'
-import { idempotencyKeys, providerOperations, serverActivationEmails, servers, serverSecrets, settings, subscriptions, users, wallets } from '../../src/db/schema.js'
+import { idempotencyKeys, invoices, providerOperations, serverActivationEmails, servers, serverSecrets, settings, subscriptions, users, wallets } from '../../src/db/schema.js'
 import { loadFundingFleet, warnLowBalance } from '../../src/modules/billing/funding.js'
+import { hourlyReview } from '../../src/modules/billing/hourly-review.js'
+import { reconcileDeletedHourly } from '../../src/modules/billing/reconcile-deleted-hourly.js'
 import { dispatchBillingEmails } from '../../src/modules/notifications/billing-email.js'
 import { createServerActionOperation } from '../../src/modules/servers/service.js'
 import { activationEmail, dispatchServerActivationEmails } from '../../src/modules/servers/activation-email.js'
@@ -1141,6 +1143,62 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     await ctx.db.update(servers).set({ billingPowerBlockedAt: new Date(Date.now() - 20 * 60_000) }).where(eq(servers.id, serverId))
     return { purchase, serverId, started, operation: operation!, sync, stops, alert }
   }
+
+  it('requires both a verified external deletion and exact absence before retiring a blocked hourly server', async () => {
+    const { purchase, serverId, started, operation, stops, alert } = await blockedReset()
+    await handleRenewalSweep(ctx)
+    const sub = (await ctx.db.query.subscriptions.findFirst({ where: t => eq(t.serverId, serverId) }))!
+    const key = createHash('md5').update(sub.id).digest('hex').slice(0, 10)
+    const reader = createHetznerProvider(config, { fetch: fetcher }).customer!
+    const since = new Date(+started - 60_000)
+    const review = () => hourlyReview(ctx.db, since, { key, reader })
+    const cash = () => ctx.db.query.walletTransactions.findMany({ where: t => eq(t.walletId, purchase.wallet.id), orderBy: t => [t.id] })
+    const bills = () => ctx.db.query.invoices.findMany({ where: t => eq(t.orderId, purchase.orderId) })
+    const initial = [await cash(), await bills()]
+    const index = calls.length
+    const deletedAt = new Date()
+    const reconcile = () => reconcileDeletedHourly(ctx.db, key, deletedAt)
+    const receipt = { id: 970000 + purchase.providerId, command: 'delete_server', status: 'success',
+      started: deletedAt.toISOString(), finished: deletedAt.toISOString(), resources: [{ type: 'server', id: purchase.providerId }] }
+    actions.set(receipt.id, receipt)
+    await expect(reconcile()).rejects.toThrow()
+    readFailures.set(purchase.providerId, 403)
+    try { await expect(reconcile()).rejects.toThrow() } finally { readFailures.delete(purchase.providerId) }
+    machines.delete(purchase.providerId)
+    actions.delete(receipt.id)
+    await expect(reconcile()).rejects.toThrow()
+    actions.set(receipt.id, { ...receipt, status: 'error' })
+    await expect(reconcile()).rejects.toThrow()
+    actions.set(receipt.id, receipt)
+    await expect(reconcileDeletedHourly(ctx.db, key, new Date(+deletedAt - 1))).rejects.toThrow()
+    const before = await review()
+    expect(before.reports.find(r => r.key === key)).toMatchObject({ server_state: 'active', reset_state: 'unknown', alert: 'active',
+      due: sub.currentPeriodEnd, reset_at: operation.createdAt })
+    expect(before).toMatchObject({ evidence: { view: { unavailable: true, httpStatus: 404 },
+      actions: [{ command: 'delete_server', status: 'success' }] } })
+    expect(JSON.stringify(before)).not.toContain(purchase.server.providerServerId!)
+    const [unsettled] = await ctx.db.insert(invoices).values({ userId: sub.userId, subscriptionId: sub.id,
+      invoiceNumber: randomUUID(), dueAt: deletedAt, status: 'open', subtotalRial: 100, taxRial: 0, totalRial: 100 }).returning()
+    expect((await review()).reports.find(r => r.key === key)).toMatchObject({ outstanding: 1 })
+    await expect(reconcile()).rejects.toThrow()
+    await ctx.db.update(invoices).set({ status: 'paid', paidAt: deletedAt }).where(eq(invoices.id, unsettled!.id))
+    expect((await review()).reports.find(r => r.key === key)).toMatchObject({ outstanding: 0, mismatches: 1 })
+    await ctx.db.update(invoices).set({ status: 'void', paidAt: null }).where(eq(invoices.id, unsettled!.id))
+    expect((await review()).reports.find(r => r.key === key)).toMatchObject({ outstanding: 0, mismatches: 0 })
+    expect((await Promise.all([reconcile(), reconcile()])).sort()).toEqual(['already_reconciled', 'reconciled'])
+    expect((await ctx.db.query.subscriptions.findFirst({ where: t => eq(t.id, sub.id) }))).toMatchObject({ status: 'cancelled', autoRenew: false })
+    expect((await ctx.db.query.servers.findFirst({ where: t => eq(t.id, serverId) }))).toMatchObject({ status: 'terminated', terminatedAt: deletedAt })
+    expect((await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, operation.id) }))?.status).toBe('failed')
+    expect((await ctx.db.query.subscriptionEvents.findMany({ where: t => eq(t.subscriptionId, sub.id) }))
+      .filter(item => item.event === 'external_deletion_confirmed')).toHaveLength(1)
+    expect((await alert())?.value).toMatchObject({ status: 'resolved' })
+    expect((await review()).reports.find(r => r.key === key)).toMatchObject({
+      server_state: 'terminated', subscription_state: 'cancelled', reset_state: 'failed', alert: 'resolved', providerBound: true,
+    })
+    expect([await cash(), await bills()]).toEqual(initial)
+    expect(await stops()).toHaveLength(0)
+    expect(calls.slice(index).every(call => call.method === 'GET' && call.account === 'Bearer fixture-project-secret')).toBe(true)
+  })
 
   it('alerts on an uncertain reset and stops once only after matching terminal evidence and a fresh funding check', async () => {
     const { purchase, serverId, started, operation, sync, stops, alert } = await blockedReset()
