@@ -61,6 +61,11 @@ describe.skipIf(!dbAvailable)('hourly funding safety', () => {
     return { user, wallet, server: server!, hourlyPriceRial: quote.totalRial, headers: { authorization: `Bearer ${session.token}` } }
   }
 
+  async function makeRenewalDueNow(subscriptionId: string) {
+    const due = new Date()
+    await ctx.db.update(subscriptions).set({ currentPeriodEnd: due, nextInvoiceAt: due, nextDueAt: due }).where(eq(subscriptions.id, subscriptionId))
+  }
+
   async function setBalance(purchase: Awaited<ReturnType<typeof purchasedServer>>, amount: number) {
     const wallet = await ctx.db.query.wallets.findFirst({ where: (t) => eq(t.id, purchase.wallet.id) })
     const delta = wallet!.balanceRial - amount
@@ -154,8 +159,7 @@ describe.skipIf(!dbAvailable)('hourly funding safety', () => {
     const purchase = await purchasedServer()
     const stop = await createServerActionOperation(ctx.db, purchase.server.id, 'power_off')
     await handleServerAction(ctx, { operationId: stop.id, serverId: purchase.server.id, action: 'power_off' })
-    const due = new Date(Date.now() - 60000)
-    await ctx.db.update(subscriptions).set({ currentPeriodEnd: due, nextInvoiceAt: due, nextDueAt: due }).where(eq(subscriptions.id, purchase.server.subscriptionId!))
+    await makeRenewalDueNow(purchase.server.subscriptionId!)
     const before = (await ctx.db.query.wallets.findFirst({ where: (t) => eq(t.id, purchase.wallet.id) }))!.balanceRial
     expect((await handleRenewalSweep(ctx)).renewed).toBe(0)
     expect((await ctx.db.query.wallets.findFirst({ where: (t) => eq(t.id, purchase.wallet.id) }))!.balanceRial).toBe(before)
@@ -213,8 +217,7 @@ describe.skipIf(!dbAvailable)('hourly funding safety', () => {
     // Provider accepted the start, but the worker died before persisting the cleared billing block.
     await ctx.mockProvider.powerOn(purchase.server.providerServerId!)
     await handleServerSync(ctx, { serverId: purchase.server.id })
-    const due = new Date(Date.now() - 60000)
-    await ctx.db.update(subscriptions).set({ currentPeriodEnd: due, nextInvoiceAt: due, nextDueAt: due }).where(eq(subscriptions.id, purchase.server.subscriptionId!))
+    await makeRenewalDueNow(purchase.server.subscriptionId!)
     expect((await handleRenewalSweep(ctx)).renewed).toBe(1)
     expect((await ctx.db.query.wallets.findFirst({ where: (t) => eq(t.id, purchase.wallet.id) }))!.balanceRial).toBe(purchase.hourlyPriceRial * 3)
   })
