@@ -35,6 +35,7 @@ export interface ServerActionEvidence extends ManagementObservation { id: number
 export interface ServerMetrics { start: string; end: string; step: number; series: Record<string, Array<[number, number | null]>> }
 export interface CustomerProvider {
   primaryIpv4?: PrimaryIpv4Provider
+  publicIsos?(id: string, architecture: 'x86' | 'arm'): Promise<Array<{ id: string; name: string }>>
   inspect(id: string, timeoutMs?: number): Promise<ProviderServerView>
   submit(id: string, action: ManagementAction, input: Record<string, unknown>): Promise<ManagementResult>
   observe(id: string, actionId: number): Promise<ManagementObservation>

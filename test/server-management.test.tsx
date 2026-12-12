@@ -14,17 +14,20 @@ import { AuthProvider } from '../src/auth/AuthContext'
 import type { ServerBackups } from '../backend/src/contracts/server-backups'
 
 let requests: Array<{ path: string; method: string; body: unknown; key?: string }>
+let isoResponses: Response[]
 let detail: ServerDetail
 let backups: ServerBackups | undefined
 let backupReadFailed: boolean
 beforeEach(() => {
   requests = []
+  isoResponses = []
   detail = structuredClone(detailServer)
   backups = undefined
   backupReadFailed = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.replace('/api', '')
     requests.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined, key: new Headers(init?.headers).get('idempotency-key') ?? undefined })
+    if (path.endsWith('/isos')) return isoResponses.shift() ?? Response.json({ data: [{ id: '41', name: 'debian-13.iso' }] })
     if (path.endsWith('/credentials/claim')) return Response.json({ data: { password: 'synthetic-operation-password', expiresAt: new Date(Date.now() + 60_000).toISOString() } })
     if (path === '/auth/operation-email/channels') return Response.json({ data: { email: 'f***@example.test', sms: null } })
     if (path === '/auth/operation-email/start') return Response.json({ data: { token: 'fixture-email-code', destination: 'f***@example.test', expiresIn: 300, resendAfter: 30 } })
@@ -87,6 +90,47 @@ describe('customer server management UI', () => {
     expect(await screen.findByText(/آماده برای بوت بعدی در Rescue/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'تاریخچهٔ عملیات و راه‌اندازی مجدد' }))
     expect(await screen.findByRole('heading', { name: 'تاریخچه عملیات' })).toBeTruthy()
+  })
+  it('loads public ISO options on demand and confirms the exact disk without a restart', async () => {
+    const user = userEvent.setup()
+    detail.capabilities.iso = true
+    open('network')
+    const show = await screen.findByRole('button', { name: 'نمایش ISOهای سازگار' })
+    expect(requests.some(request => request.path.endsWith('/isos'))).toBe(false)
+    await user.click(show)
+    const select = await screen.findByRole('combobox', { name: 'ISO عمومی سازگار' })
+    const attach = screen.getByRole<HTMLButtonElement>('button', { name: 'اتصال ISO' })
+    expect(attach.disabled).toBe(true)
+    await user.selectOptions(select, '41')
+    await user.click(attach)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText('debian-13.iso (#41)')).toBeTruthy()
+    expect(dialog.getByText(/هزینهٔ سرور طبق اشتراک ادامه دارد/)).toBeTruthy()
+    const confirm = dialog.getByRole<HTMLButtonElement>('button', { name: 'تأیید اتصال ISO' })
+    expect(confirm.disabled).toBe(true)
+    await user.type(dialog.getByRole('textbox'), detail.name)
+    await user.click(dialog.getByRole('checkbox'))
+    await user.click(confirm)
+    const writes = requests.filter(request => request.method !== 'GET')
+    expect(writes).toHaveLength(1)
+    expect(writes[0].body).toEqual({ action: 'attach_iso', hostname: detail.name, iso: '41', confirm: true })
+    expect(writes[0].key).toBeTruthy()
+  })
+  it('recovers from unavailable and empty ISO lists and hides selection after attachment', async () => {
+    detail.capabilities.iso = true
+    isoResponses.push(Response.json({}, { status: 503 }), Response.json({ data: [] }))
+    open('network')
+    fireEvent.click(await screen.findByRole('button', { name: 'نمایش ISOهای سازگار' }))
+    expect(await screen.findByText('دریافت فهرست ISO ناموفق بود.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'دریافت دوبارهٔ فهرست ISO' }))
+    expect(await screen.findByText(/ISO عمومی سازگاری برای این سرور پیدا نشد/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'دریافت دوبارهٔ فهرست ISO' }))
+    expect(await screen.findByRole('combobox', { name: 'ISO عمومی سازگار' })).toBeTruthy()
+    detail = { ...detail, capabilities: { ...detail.capabilities, iso: false }, facts: { ...detail.facts!, isoId: '41' } }
+    act(() => window.dispatchEvent(new Event('server-lifecycle-changed')))
+    expect(await screen.findByRole('button', { name: 'قطع ISO متصل' })).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: 'ISO عمومی سازگار' })).toBeNull()
+    expect(requests.every(request => request.method === 'GET')).toBe(true)
   })
   it('requires a fresh confirmation if protection changes while the dialog is open', async () => {
     const user = userEvent.setup()

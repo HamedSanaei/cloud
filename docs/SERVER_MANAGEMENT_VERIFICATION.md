@@ -80,4 +80,4 @@ Reproduce the fixture preview with `node scripts/preview-design.mjs --servers`, 
 
 ## Outstanding acceptance
 
-No real VPS power/rebuild/delete test, real provider account permission audit or real console connection has been performed; these require a separately authorized resource. Snapshot/backup/volume/network/floating-IP/new-ISO mutations remain explicitly unavailable pending customer ownership and billing policy, as detailed in the implementation document. Shared-platform endpoints were not deployed. No issue closure or production readiness claim is made.
+Live VPS power, rebuild, deletion, ISO attachment, permission audits and console tests still require a separately authorized resource. Local ISO tests use a simulated Hetzner catalog and server actions with PostgreSQL. Snapshot, backup, volume, network, floating IP and private ISO mutations remain unavailable pending customer ownership and billing policy. Shared-platform endpoints were not deployed. No issue closure or production readiness claim is made.

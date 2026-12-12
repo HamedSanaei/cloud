@@ -97,6 +97,7 @@ All paths below also exist under /api/v1. All return authenticated, no-store res
 | GET /servers/:id/metrics?window=1h\|6h\|24h | CPU/network/disk real samples, null for missing/NaN; 60s cache, 12 requests/min, bounded samples |
 | GET /servers/:id/images | Current-project available system images of compatible architecture |
 | GET /servers/:id/resize-options | Available current-location/architecture provider types that also have a published retail offer |
+| GET /servers/:id/isos | Owner-only list of compatible public ISO IDs and names from the server's original project |
 | POST /servers/:id/resize-preview | {offerId, upgradeDisk}; stopped-server/disk/storage validation, backend retail quote, immutable baseline and expiry; no immediate charge |
 | POST /servers/:id/management/actions | Discriminated strict body with action, confirm:true, exact hostname, action-specific fields; Idempotency-Key required |
 | POST /servers/:id/credentials/claim | {operationId}; confirmed, encrypted, unexpired output for initiating user/session; atomic once-only claim |
@@ -105,7 +106,11 @@ All paths below also exist under /api/v1. All return authenticated, no-store res
 | POST /servers/:id/console | Cookie session, owner and provider capability required; one-use 90s grant and ephemeral password |
 | WS /servers/:id/console/:grantId | Cookie/session/owner/Origin validation, atomic grant consumption, server-side upstream relay, five-minute maximum |
 
-Actions: power_on→poweron, shutdown→shutdown, power_off→poweroff, reboot→reboot, reset→reset, delete→DELETE server, resize→change_type, rebuild, reset_password, enable_rescue, disable_rescue, detach_iso, change_protection. New ISO attachment is explicitly rejected because ownership/catalog authorization is not implemented.
+Actions include power_on→poweron, shutdown→shutdown, power_off→poweroff, reboot→reboot, reset→reset, delete→DELETE server, resize→change_type, rebuild, reset_password, enable_rescue, disable_rescue, attach_iso, detach_iso and change_protection.
+
+For `attach_iso`, pass the selected numeric ID as a string in `iso`. The API and worker each verify the exact owned server, an unlocked running or off state, an explicitly empty drive, and a non-deprecated public entry matching the server's x86 or Arm architecture. Private, custom, leased and unknown media are outside this flow. The panel submits only the attachment, with no automatic reboot, installation, new subscription or separate wallet charge. Existing compute billing continues. A successful action must agree with the live ISO ID or an explicit null after detachment. A missing receipt requires investigation even when the disk appears attached.
+
+Deploy the worker before enabling the new API. Drain old workers first so they cannot skip the catalog check. For rollback, stop accepting new attachments before draining pending operations with the updated worker. Verify catalog access, action permissions and the reported drive state on an authorized disposable VM before production rollout. See the [Hetzner ISO schema](https://github.com/hetznercloud/hcloud-go/blob/main/hcloud/schema/iso.go) and [server actions](https://github.com/hetznercloud/hcloud-go/blob/main/hcloud/server.go).
 
 Operations are persisted before dispatch. One incompatible unresolved operation is allowed per owned server. A user-scoped stable idempotency key binds a request hash; a changed request with the same key is rejected. Workers atomically claim pending work and do not redispatch running/unknown work. They store the provider Action ID and require its command/status plus final VM state. Unknown action identity remains unknown rather than guessing success or retrying a destructive command.
 
@@ -168,9 +173,9 @@ New additive migration: `backend/drizzle/0010_customer-server-management.sql`, m
 
 ## Acceptance boundaries
 
-Implemented and mock/integration-tested: provisioning correlation/visibility, conservative lifecycle toasts, core power commands, resize, rebuild submission/image validation, one-time credentials, console authorization/relay, deletion reconciliation and renewal fencing, rescue/ISO detach/protection.
+Mock and integration tests cover provisioning correlation and visibility, conservative lifecycle toasts, core power commands, resize, rebuild submission and image validation, one-time credentials, console authorization and relay, deletion reconciliation and renewal fencing, Rescue, public ISO attachment, detachment and protection.
 
-Explicitly unavailable (not simulated working): customer creation/restoration/deletion of snapshots and backups, volume mutations, firewall/private-network/floating-IP mutations and new ISO attachment. Their independent ownership, pricing and retention policy are absent in the current storefront schema; project-wide inventory is not proof of customer authorization. Attached resource IDs/status are read-only. These capabilities require a separately reviewed ownership/billing model before customer mutations can be enabled.
+Customer creation, restoration and deletion of snapshots and backups, changes to volumes, firewalls, private networks and floating IPs, and private ISO attachment remain unavailable. Each requires a reviewed ownership, pricing and retention policy. Project-wide inventory alone cannot authorize these actions.
 
 Provider does not supply a traffic-period boundary in the inspected server response; UI says unavailable. Real provider permission availability and real console connectivity have not been live-tested. Shared-platform endpoints are contract-tested/mocked, not newly deployed. Therefore #17 remains open for these acceptance decisions and authorized live validation. #18 has automated coverage and local visual QA, but full independent acceptance/sign-off is not claimed.
 

@@ -94,6 +94,26 @@ export function managementBlock(server: Server, operationPending: boolean) {
   return operationPending ? 'operation_pending' : null
 }
 
+export function isoArchitecture(server: Server, view: ProviderServerView | null) {
+  if (!view || view.providerServerId !== server.providerServerId || !['active', 'suspended'].includes(view.state) ||
+    view.metadata?.isoId !== null || view.metadata.locked !== false) return null
+  const architecture = view.metadata.architecture
+  return architecture === 'x86' || architecture === 'arm' ? architecture : null
+}
+
+export async function publicIsosForServer(server: Server, view?: ProviderServerView) {
+  const manager = customerProvider(server)
+  const architecture = isoArchitecture(server, view ?? await manager.inspect(server.providerServerId!))
+  if (!manager.publicIsos || !architecture) throw new ConflictError('وضعیت سرور برای اتصال ISO مناسب نیست یا قابل تأیید نیست.')
+  return manager.publicIsos(server.providerServerId!, architecture)
+}
+
+export async function validateIsoSelection(server: Server, iso: unknown, view?: ProviderServerView) {
+  if (!(await publicIsosForServer(server, view)).some(item => item.id === iso)) {
+    throw new ValidationError('این ISO در فهرست عمومی سازگار با سرور نیست. فهرست را دوباره دریافت کنید.')
+  }
+}
+
 export const managementConflict = {
   server_deleted: 'سرور حذف شده است', deletion_pending: 'عملیات حذف این سرور هنوز نهایی نشده است',
   server_not_ready: 'سرور هنوز آمادهٔ مدیریت نیست', operation_pending: 'ابتدا نتیجهٔ عملیات قبلی سرور را پیگیری کنید',
@@ -156,6 +176,7 @@ export async function confirmTermination(db: DbClient, serverId: string, operati
 async function validateDispatch(db: DbClient, server: Server, action: ManagementAction, input: Record<string, unknown>) {
   const provider = customerProvider(server), view = await provider.inspect(server.providerServerId!), meta = view.metadata ?? {}
   if (view.providerServerId !== server.providerServerId) throw new ForbiddenError('مالکیت سرور قابل تأیید نیست')
+  if (action === 'attach_iso') await validateIsoSelection(server, input.iso, view)
   if (['power_on', 'resize'].includes(action) && view.state !== 'suspended') throw new ValidationError('برای این عملیات ابتدا سرور را خاموش کنید')
   if (['reboot', 'reset', 'shutdown'].includes(action) && view.state !== 'active') throw new ValidationError('این عملیات به سرور روشن نیاز دارد')
   const protection = meta.protection as { delete?: boolean; rebuild?: boolean } | undefined
@@ -184,6 +205,11 @@ export async function handleCustomerOperation(db: DbClient, operationId: string)
   const claim = await db.transaction(async tx => {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, server.userId)).for('no key update')
     const [current] = await tx.select().from(servers).where(eq(servers.id, server.id)).for('update')
+    if (action === 'attach_iso' && (!current || current.userId !== (operation.requestMetadata as { actorId?: string }).actorId ||
+      current.providerServerId !== server.providerServerId || current.provider !== server.provider || managementBlock(current, false))) {
+      await recordOperationFailure(tx, server, operation, 'ISO target changed before dispatch', 'failed', ['pending'])
+      return false
+    }
     if (!current || current.terminatedAt || (action !== 'delete' && current.terminationState && current.terminationState !== 'delete_failed')) {
       await recordOperationFailure(tx, server, operation, 'server is terminating', 'failed', ['pending'])
       return false
@@ -270,6 +296,7 @@ export async function reconcileCustomerOperation(db: DbClient, server: Server, o
     power_on: 'start_server', power_off: 'stop_server', shutdown: 'shutdown_server', reboot: 'reboot_server', reset: 'reset_server',
   }
   const expected = receipt?.command ? [receipt.command] : [hetznerCommands[action], legacyCommand[action]]
+  if ((action === 'attach_iso' || action === 'detach_iso') && observed.command !== hetznerCommands[action]) throw new ProviderUnknownError('Unexpected ISO action command')
   if (!expected.includes(observed.command)) throw new ProviderUnknownError('Provider action command does not match the requested operation')
   if (observed.status === 'running') return
   if (observed.status === 'error') {
@@ -278,6 +305,10 @@ export async function reconcileCustomerOperation(db: DbClient, server: Server, o
   }
   const view = await provider.inspect(server.providerServerId!)
   if (action === 'delete') return // A success Action without authoritative absence is still unresolved.
+  if (action === 'attach_iso' || action === 'detach_iso') {
+    const target = action === 'detach_iso' ? null : (operation.requestMetadata as { input?: { iso?: string } }).input?.iso
+    if (target === undefined || view.providerServerId !== requestedServerId || view.metadata?.isoId !== target) return
+  }
   if (['power_off', 'shutdown'].includes(action) && view.state !== 'suspended') return
   if (['power_on', 'reboot', 'reset'].includes(action) && view.state !== 'active') return
   await confirmCustomerOperation(db, server, operation, view, actionId)

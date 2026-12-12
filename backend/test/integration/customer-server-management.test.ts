@@ -40,6 +40,9 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
   let loseDeleteResponse = false
   let issueInitialPassword = false
   const readFailures = new Map<number, number | 'timeout'>()
+  const publicIso = { id: 41, name: 'debian-13.iso', architecture: 'x86', type: 'public', deprecation: null }
+  const isoBodies: unknown[] = []
+  let loseIsoResponse = false
   const primaryIps = new Map<number, Json>()
   let ipSequence = 10000, rejectNextAssignment: number | null = null, loseNextIpCreate: 'before' | 'after' | null = null
   const type = { id: 1, name: 'cx-fixture', architecture: 'x86', storage_type: 'local', cores: 2, memory: 4, disk: 40,
@@ -50,6 +53,18 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     const path = request.pathname.replace('/v1', ''), method = init?.method ?? 'GET', account = new Headers(init?.headers).get('authorization') ?? ''
     calls.push({ method, path, account })
     const json = (data: unknown) => Response.json(data)
+    if (path === '/isos') {
+      if (request.searchParams.get('page') === '2') return json({ isos: [publicIso] })
+      return json({ isos: [
+        { ...publicIso, id: 42, name: 'private.iso', type: 'private' }, { ...publicIso, id: 43, architecture: 'arm' },
+        { ...publicIso, id: 44, deprecation: {} }, { ...publicIso, id: 45, architecture: null },
+        { ...publicIso, id: 46, deprecated: '2026-01-01' }, { ...publicIso, id: 47, name: 'fixture-project-secret' },
+      ], meta: { pagination: { next_page: 2 } } })
+    }
+    if (path.endsWith('/actions/attach_iso')) {
+      isoBodies.push(JSON.parse(String(init?.body)))
+      if (loseIsoResponse) throw new Error('fixture lost ISO response')
+    }
     const missing = () => Response.json({ error: { code: 'not_found' } }, { status: 404 })
     const receipt = (command: string, type: 'server' | 'primary_ip', id: number) => {
       const action = { id: 1000 + calls.length, command, status: 'success', resources: [{ id, type }] }
@@ -113,7 +128,7 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     }
     if (method === 'POST' && path === '/servers') {
       const body = JSON.parse(String(init?.body)), id = ++sequence
-      const machine = { id, name: body.name, status: 'initializing', created: new Date().toISOString(), server_type: type, primary_disk_size: 40,
+      const machine = { id, name: body.name, status: 'initializing', locked: false, iso: null, created: new Date().toISOString(), server_type: type, primary_disk_size: 40,
         location: { name: 'hel1' }, image: { id: 11, name: 'ubuntu-24.04' }, outgoing_traffic: 250000000, included_traffic: 20000000000000,
         public_net: { ipv4: { ip: '192.0.2.10' }, ipv6: { ip: '2001:db8::/64' } }, protection: { delete: false, rebuild: false }, user_data: 'fixture-private-user-data' }
       machines.set(id, machine); return json({ server: machine, action: { id: 9, status: 'running' },
@@ -224,12 +239,12 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect(updated.diskGb).toBe(50)
     expect(updated.lastSyncedAt!.getTime()).toBeGreaterThan(saved.lastSyncedAt!.getTime())
   })
-  async function requestAction(p: Purchase, command: ManagementAction, key = randomUUID()) {
+  async function requestAction(p: Purchase, command: ManagementAction, key = randomUUID(), input: Json = {}) {
     const hostname = 'fixture-server'
     const headers = command === 'delete' || command === 'reset_password'
       ? await operationEmailHeaders(app, ctx.db, p.user.id, p.headers, { action: command, key, payload: { serverId: p.server.id, hostname } })
       : { ...p.headers, 'idempotency-key': key }
-    return app.inject({ method: 'POST', remoteAddress: p.remoteAddress, url: `/api/servers/${p.server.id}/management/actions`, headers, payload: { action: command, hostname, confirm: true } })
+    return app.inject({ method: 'POST', remoteAddress: p.remoteAddress, url: `/api/servers/${p.server.id}/management/actions`, headers, payload: { action: command, hostname, confirm: true, ...input } })
   }
   async function action(p: Purchase, command: ManagementAction, key = randomUUID()) {
     const response = await requestAction(p, command, key)
@@ -508,6 +523,89 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     expect((await ctx.db.query.serverSecrets.findFirst({ where: t => eq(t.id, secret.id) }))!.encrypted).toBeNull()
     const history = await app.inject({ url: `/api/servers/${p.server.id}/management`, headers: p.headers })
     expect(history.body).not.toMatch(/Fixture-sensitive|fixture-project-secret|fixture-private-user-data|encrypted/)
+  })
+  it('limits ISO selection to public compatible media on the exact owned server and rechecks before dispatch', async () => {
+    const p = await buy(), other = await buy()
+    await activate(p)
+    const url = `/api/servers/${p.server.id}/isos`
+    const before = calls.length
+    expect((await app.inject({ url, headers: other.headers })).statusCode).toBe(404)
+    expect((await requestAction({ ...p, headers: other.headers }, 'attach_iso', randomUUID(), { iso: '41' })).statusCode).toBe(404)
+    expect(calls).toHaveLength(before)
+    const list = await app.inject({ url, headers: p.headers })
+    expect(list.headers['cache-control']).toBe('no-store')
+    expect(list.json()).toEqual({ data: [{ id: '41', name: 'debian-13.iso' }] })
+    for (const iso of ['42', '43', '44', '45', '46', '99']) {
+      expect((await requestAction(p, 'attach_iso', randomUUID(), { iso })).statusCode).toBe(422)
+    }
+    const machine = machines.get(p.providerId)!
+    delete machine.iso
+    expect((await app.inject({ url, headers: p.headers })).statusCode).toBe(409)
+    machine.iso = null
+    machine.locked = true
+    expect((await app.inject({ url, headers: p.headers })).statusCode).toBe(409)
+    machine.locked = false
+    const accepted = await requestAction(p, 'attach_iso', randomUUID(), { iso: '41' })
+    expect(accepted.statusCode, accepted.body).toBe(202)
+    const operationId = accepted.json().data.id
+    publicIso.type = 'private'
+    try { await handleServerAction(ctx, { operationId, serverId: p.server.id, action: 'attach_iso' }) }
+    finally { publicIso.type = 'public' }
+    expect((await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, operationId) }))?.status).toBe('failed')
+    expect(calls.slice(before).every(call => call.method === 'GET' && call.account === 'Bearer fixture-project-secret')).toBe(true)
+  })
+  it('keeps a lost ISO receipt unresolved even if the media later matches, without redispatch', async () => {
+    const p = await buy(); await activate(p)
+    const offset = isoBodies.length, key = randomUUID()
+    const submit = () => requestAction(p, 'attach_iso', key, { iso: '41' })
+    const operationId = (await submit()).json().data.id
+    const job = { operationId, serverId: p.server.id, action: 'attach_iso' as const }
+    loseIsoResponse = true
+    try { await handleServerAction(ctx, job) } finally { loseIsoResponse = false }
+    machines.get(p.providerId)!.iso = { id: 41 }
+    await handleServerAction(ctx, job)
+    expect((await submit()).json().data).toMatchObject({ id: operationId, status: 'outcome_unknown' })
+    expect((await requestAction(p, 'detach_iso')).statusCode).toBe(409)
+    expect(isoBodies.slice(offset)).toEqual([{ iso: 41 }])
+  })
+  it('requires both ISO receipts and matching live media, with no duplicate writes, restart or wallet debit', async () => {
+    const p = await buy(); await activate(p)
+    const detail = async () => (await app.inject({ url: `/api/servers/${p.server.id}/management?refresh=1`, headers: p.headers })).json().data
+    const balance = async () => (await ctx.db.query.wallets.findFirst({ where: t => eq(t.id, p.wallet.id) }))!.balanceRial
+    const original = await balance(), before = calls.length, offset = isoBodies.length
+    expect((await detail()).capabilities.iso).toBe(true)
+    const key = randomUUID(), submit = () => requestAction(p, 'attach_iso', key, { iso: '41' })
+    const operationId = (await submit()).json().data.id
+    const machine = machines.get(p.providerId)!
+    const operation = async (id: string) => (await ctx.db.query.providerOperations.findFirst({ where: t => eq(t.id, id) }))!
+    const job = { operationId, serverId: p.server.id, action: 'attach_iso' as const }
+    await handleServerAction(ctx, job)
+    await handleServerAction(ctx, job)
+    expect(isoBodies.slice(offset)).toEqual([{ iso: 41 }])
+    const receipt = actions.get(((await operation(operationId)).responseMetadata as { actionId: number }).actionId)!
+    receipt.status = 'success'
+    machine.iso = { id: 42 }
+    await handleServerSync(ctx, { serverId: p.server.id })
+    expect((await operation(operationId)).completedAt).toBeNull()
+    machine.iso = { id: 41 }
+    await handleServerSync(ctx, { serverId: p.server.id })
+    expect((await operation(operationId)).status).toBe('succeeded')
+    expect((await submit()).json().data.id).toBe(operationId)
+    expect((await detail()).capabilities.iso).toBe(false)
+    expect((await requestAction(p, 'attach_iso', randomUUID(), { iso: '41' })).statusCode).toBe(409)
+    const detach = await action(p, 'detach_iso')
+    await handleServerAction(ctx, { operationId: detach, serverId: p.server.id, action: 'detach_iso' })
+    actions.get(((await operation(detach)).responseMetadata as { actionId: number }).actionId)!.status = 'success'
+    delete machine.iso
+    await handleServerSync(ctx, { serverId: p.server.id })
+    expect((await operation(detach)).completedAt).toBeNull()
+    machine.iso = null
+    await handleServerSync(ctx, { serverId: p.server.id })
+    expect((await operation(detach)).status).toBe('succeeded')
+    expect(await balance()).toBe(original)
+    expect(calls.slice(before).filter(call => call.method !== 'GET').map(call => call.path)).toEqual([
+      `/servers/${p.providerId}/actions/attach_iso`, `/servers/${p.providerId}/actions/detach_iso`,
+    ])
   })
   it('separates enabling and cancelling Rescue from reboot and exposes a session-bound password deadline', async () => {
     const p = await buy(); await activate(p)
