@@ -44,10 +44,10 @@ export async function hourlyReview(db: DbClient, since: Date, provider?: { key: 
   const rows = await db.transaction(async tx => {
     await tx.execute(sql`set local statement_timeout = '15s'`)
     const result = await tx.execute<{
-      key: string; target: string | null; bound: boolean | null; due: Date; last_sync: Date | null
-      server_state: string; subscription_state: string; blocked_at: Date | null; reset_state: string | null
-      reset_at: Date | null; stop_state: string | null; stop_at: Date | null; alert: string | null
-      paid: number; outstanding: number; mismatches: number; duplicates: number; last_paid: Date | null
+      key: string; target: string | null; bound: boolean | null; due: string; last_sync: string | null
+      server_state: string; subscription_state: string; blocked_at: string | null; reset_state: string | null
+      reset_at: string | null; stop_state: string | null; stop_at: string | null; alert: string | null
+      paid: number; outstanding: number; mismatches: number; duplicates: number; last_paid: string | null
       orphan_debits: number
     }>(sql`
       with cases as (
@@ -99,7 +99,12 @@ export async function hourlyReview(db: DbClient, since: Date, provider?: { key: 
         ) d where i.subscription_id=c.id and i.user_id=c.user_id and (i.created_at>=${since} or i.due_at>=${since})
       ) bills order by c.due,c.key
     `)
-    return result.rows
+    // Raw Drizzle queries return timestamptz as PostgreSQL strings.
+    const date = (value: string | null) => value === null ? null : new Date(value)
+    return result.rows.map(row => ({
+      ...row, due: new Date(row.due), last_sync: date(row.last_sync), blocked_at: date(row.blocked_at),
+      reset_at: date(row.reset_at), stop_at: date(row.stop_at), last_paid: date(row.last_paid),
+    }))
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
   const reports = rows.map(({ target, bound, ...row }) => ({ ...row, providerBound: !!target && bound === true }))
   if (!provider) return { since, end, reports }

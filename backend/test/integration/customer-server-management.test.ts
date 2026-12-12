@@ -1172,7 +1172,8 @@ describe.skipIf(!dbAvailable)('customer-owned Hetzner lifecycle and billing safe
     actions.set(receipt.id, receipt)
     await expect(reconcileDeletedHourly(ctx.db, key, new Date(+deletedAt - 1))).rejects.toThrow()
     const before = await review()
-    expect(before.reports.find(r => r.key === key)).toMatchObject({ server_state: 'active', reset_state: 'unknown', alert: 'active' })
+    expect(before.reports.find(r => r.key === key)).toMatchObject({ server_state: 'active', reset_state: 'unknown', alert: 'active',
+      due: sub.currentPeriodEnd, reset_at: operation.createdAt })
     expect(before).toMatchObject({ evidence: { view: { unavailable: true, httpStatus: 404 },
       actions: [{ command: 'delete_server', status: 'success' }] } })
     expect(JSON.stringify(before)).not.toContain(purchase.server.providerServerId!)
