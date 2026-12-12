@@ -22,7 +22,7 @@ import { useApiQuery } from '../hooks/useApiQuery'
 import { formatFaDateTime, formatFaNumber, formatToman } from '../lib/format'
 import { isTrafficByteCount } from '../../backend/src/contracts/home-tariffs'
 import { formatPanelTrafficTb, HetznerTraffic } from '../components/servers/HetznerTraffic'
-import { actionLabels, getResizeOptions, getServerDetail, getServerMetrics, previewResize, recheckServerOperation, submitPrimaryIpv4, submitServerAction,
+import { actionLabels, getResizeOptions, getServerBackups, getServerDetail, getServerMetrics, previewResize, recheckServerOperation, submitPrimaryIpv4, submitServerAction,
   type ManagementAction, type PrimaryIpv4Quote, type ResizePreview, type ServerDetail, type ServerOperation } from '../lib/serverManagement'
 
 const missing = 'در دسترس نیست'
@@ -326,7 +326,30 @@ function ResizeForm({ server, disabled, ask }: { server: ServerDetail; disabled:
     </Card></>
 }
 function ServerStorage({ server }: { server: ServerDetail }) {
-  return <div className="server-detail-columns"><Card><h2>پشتیبان‌گیری</h2><h3>تصویر لحظه‌ای سرور (Snapshot)</h3><p>تصویری از دیسک در یک لحظه برای بازیابی بعدی. ساخت و بازیابی در این پنل در دسترس نیست.</p><h3>نسخهٔ پشتیبان (Backup)</h3><p>زمان پشتیبان‌گیری دوره‌ای ارائه‌دهنده: {server.facts?.backupWindow || 'گزارش نشده'}</p></Card><Card><h2>دیسک جانبی (Volume)</h2><p>فضای ذخیره‌سازی جداگانه. فهرست دیسک‌های متصل به این سرور را می‌بینید.</p>{server.facts ? server.facts.volumes.length ? server.facts.volumes.map(id => <p key={id}>شناسهٔ دیسک <bdi>{id}</bdi></p>) : <p>دیسک جانبی متصل گزارش نشده است.</p> : <p>{missing}</p>}<p>منابع مستقل ممکن است پس از حذف سرور باقی بمانند.</p></Card></div>
+  const showBackups = server.provider === 'hetzner' && (server.lifecycle === 'ready' || server.lifecycle === 'delete_failed')
+  return <div className="server-detail-columns"><Card>
+    <h2>پشتیبان‌گیری</h2>
+    <h3>تصویر لحظه‌ای سرور (Snapshot)</h3>
+    <p>تصویری از دیسک در یک لحظه برای بازیابی بعدی. ساخت و بازیابی در این پنل در دسترس نیست.</p>
+    <h3>نسخهٔ پشتیبان (Backup)</h3>
+    {showBackups ? <ServerBackups key={server.id} id={server.id} /> : <p>{missing}</p>}
+  </Card><Card><h2>دیسک جانبی (Volume)</h2><p>فضای ذخیره‌سازی جداگانه. فهرست دیسک‌های متصل به این سرور را می‌بینید.</p>{server.facts ? server.facts.volumes.length ? server.facts.volumes.map(id => <p key={id}>شناسهٔ دیسک <bdi>{id}</bdi></p>) : <p>دیسک جانبی متصل گزارش نشده است.</p> : <p>{missing}</p>}<p>منابع مستقل ممکن است پس از حذف سرور باقی بمانند.</p></Card></div>
+}
+function ServerBackups({ id }: { id: string }) {
+  const backups = useApiQuery(() => getServerBackups(id), [id])
+  const { user } = useAuth()
+  if (backups.loading) return <LoadingState label="دریافت نسخه‌های پشتیبان…" />
+  if (!backups.data || backups.error) return <QueryError message="وضعیت پشتیبان‌گیری و نسخه‌های موجود از هتزنر قابل تأیید نیست." onRetry={backups.refetch} />
+  const { state, windowUtc, images } = backups.data
+  const status = { enabled: 'فعال', disabled: 'غیرفعال', unknown: 'نامشخص' }
+  return <>
+    <p>پشتیبان‌گیری خودکار: <strong>{status[state]}</strong></p>
+    {windowUtc && <p>بازهٔ پشتیبان‌گیری: <bdi>{windowUtc} UTC</bdi></p>}
+    {images.length ? <ul aria-label="نسخه‌های پشتیبان قابل بازیابی">
+      {images.map(image => <li key={image.id}><time dateTime={image.createdAt}>{formatFaDateTime(image.createdAt, user?.timezone)}</time></li>)}
+    </ul> : <p>هتزنر نسخهٔ آمادهٔ بازیابی گزارش نکرده است.</p>}
+    <p>نسخه‌ها فقط دیسک اصلی سرور را پوشش می‌دهند. فعال‌سازی، غیرفعال‌سازی و بازیابی در این پنل در دسترس نیست.</p>
+  </>
 }
 function ServerNetwork({ server, disabled, ask, reveal, openOperations }: { server: ServerDetail; disabled: boolean; ask: (action: ManagementAction, input?: Record<string, unknown>) => void; reveal: (id: string) => void; openOperations: () => void }) {
   const f = server.facts

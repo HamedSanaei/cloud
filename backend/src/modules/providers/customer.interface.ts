@@ -1,4 +1,5 @@
 import type { ProviderServerView } from './provider.interface.js'
+import type { ServerBackups } from '../../contracts/server-backups.js'
 
 export const managementActions = ['power_on', 'shutdown', 'power_off', 'reboot', 'reset', 'delete', 'resize', 'rebuild', 'reset_password', 'enable_rescue', 'disable_rescue', 'attach_iso', 'detach_iso', 'change_protection'] as const
 export type ManagementAction = typeof managementActions[number]
@@ -41,6 +42,7 @@ export interface CustomerProvider {
   absent(id: string): Promise<boolean>
   metrics(id: string, start: Date, end: Date, step: number): Promise<ServerMetrics>
   images(id: string): Promise<Array<{ id: string; name: string; architecture: string; minDiskGb: number }>>
+  backups?(id: string): Promise<ServerBackups>
   resizeOptions(id: string): Promise<Array<{ type: string; architecture: string; storageType: string; vcpu: number; memoryMb: number; diskGb: number; available: boolean }>>
   console(id: string): Promise<{ url: string; password: string }>
 }

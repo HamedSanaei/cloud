@@ -162,6 +162,10 @@ New additive migration: `backend/drizzle/0010_customer-server-management.sql`, m
 6. Verify a dedicated authorized resource with explicit operator approval for any actual power/rebuild/delete action. Check the paid ledger before/after and cancellation only on proven absence. None of these live actions are authorized by this task.
 7. Roll back application images if necessary while retaining the additive schema and financial audit records; never drop the migration or recover old transient grants merely to roll back UI code.
 
+## Backup visibility
+
+`GET /servers/:id/backups` provides a read-only view for the owner of a ready Hetzner server. It reads the current schedule and available Backup images from the owning project. The server identity must match and each image must be of type `backup` with `bound_to` equal to the provider server ID. The response includes `state`, `windowUtc`, and available image IDs and creation timestamps. An explicit null schedule means disabled, and an omitted or malformed schedule means unknown. A failed or incomplete lookup produces an error for retry in the UI. Backups cover the server disk and exclude attached Volumes. [Hetzner Cloud API](https://docs.hetzner.cloud/reference/cloud) · [Hetzner Backups and Snapshots](https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/)
+
 ## Acceptance boundaries
 
 Implemented and mock/integration-tested: provisioning correlation/visibility, conservative lifecycle toasts, core power commands, resize, rebuild submission/image validation, one-time credentials, console authorization/relay, deletion reconciliation and renewal fencing, rescue/ISO detach/protection.

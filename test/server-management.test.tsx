@@ -11,18 +11,25 @@ import { detailServer, serverUxFixture } from './server-management-fixtures.mjs'
 import type { ServerDetail } from '../src/lib/serverManagement'
 import { formatFaDateTime } from '../src/lib/format'
 import { AuthProvider } from '../src/auth/AuthContext'
+import type { ServerBackups } from '../backend/src/contracts/server-backups'
 
 let requests: Array<{ path: string; method: string; body: unknown; key?: string }>
 let detail: ServerDetail
+let backups: ServerBackups | undefined
+let backupReadFailed: boolean
 beforeEach(() => {
   requests = []
   detail = structuredClone(detailServer)
+  backups = undefined
+  backupReadFailed = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.replace('/api', '')
     requests.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined, key: new Headers(init?.headers).get('idempotency-key') ?? undefined })
     if (path.endsWith('/credentials/claim')) return Response.json({ data: { password: 'synthetic-operation-password', expiresAt: new Date(Date.now() + 60_000).toISOString() } })
     if (path === '/auth/operation-email/channels') return Response.json({ data: { email: 'f***@example.test', sms: null } })
     if (path === '/auth/operation-email/start') return Response.json({ data: { token: 'fixture-email-code', destination: 'f***@example.test', expiresIn: 300, resendAfter: 30 } })
+    if (path.endsWith('/backups') && backupReadFailed) return Response.json({ error: { message: 'Provider error' } }, { status: 503 })
+    if (path.endsWith('/backups') && backups) return Response.json({ data: backups })
     return Response.json(path.includes('/management') && (!init?.method || init.method === 'GET')
       ? { data: detail } : serverUxFixture(path.split('?')[0]))
   }))
@@ -32,6 +39,41 @@ function open(tab = 'overview') {
   return render(<MemoryRouter initialEntries={[`/servers/${detailServer.id}?tab=${tab}`]}><AuthProvider><ToastProvider><Routes><Route path="/servers/:id" element={<ServerDetailsPage />} /></Routes></ToastProvider></AuthProvider></MemoryRouter>)
 }
 describe('customer server management UI', () => {
+  it('shows the live backup window and available restore points without any backup mutation', async () => {
+    open('advanced')
+    const list = await screen.findByRole('list', { name: 'نسخه‌های پشتیبان قابل بازیابی' })
+    expect(screen.getByText('پشتیبان‌گیری خودکار:').textContent).toContain('فعال')
+    expect(screen.getByText('22-02 UTC')).toBeTruthy()
+    expect(list.querySelector('time')?.dateTime).toBe('2026-11-15T00:00:00.000Z')
+    expect(screen.getByText(/فعال‌سازی، غیرفعال‌سازی و بازیابی در این پنل/)).toBeTruthy()
+    expect(requests.filter(request => request.path.endsWith('/backups')).map(request => request.method)).toEqual(['GET'])
+  })
+
+  it.each([['disabled', 'غیرفعال'], ['unknown', 'نامشخص']] as const)('shows %s independently from an empty list of available backup copies', async (state, label) => {
+    backups = { state, windowUtc: null, images: [] }
+    open('storage')
+    expect(await screen.findByText('هتزنر نسخهٔ آمادهٔ بازیابی گزارش نکرده است.')).toBeTruthy()
+    expect(screen.getByText('پشتیبان‌گیری خودکار:').querySelector('strong')?.textContent).toBe(label)
+  })
+
+  it('offers a retry for provider errors without reporting an empty list or a disabled service', async () => {
+    backupReadFailed = true
+    open('storage')
+    const retry = await screen.findByRole('button', { name: 'تلاش مجدد' })
+    expect(screen.queryByText('هتزنر نسخهٔ آمادهٔ بازیابی گزارش نکرده است.')).toBeNull()
+    expect(screen.queryByText('پشتیبان‌گیری خودکار:')).toBeNull()
+    backupReadFailed = false
+    fireEvent.click(retry)
+    expect(await screen.findByRole('list', { name: 'نسخه‌های پشتیبان قابل بازیابی' })).toBeTruthy()
+  })
+
+  it('does not fetch backup metadata for terminated servers', async () => {
+    detail.lifecycle = 'terminated'
+    open('storage')
+    await screen.findByRole('heading', { name: 'نسخهٔ پشتیبان (Backup)' })
+    expect(requests.some(request => request.path.endsWith('/backups'))).toBe(false)
+  })
+
   it('explains the Rescue boot window before submission and links the armed state to operations', async () => {
     detail.facts = { ...detail.facts!, rescueEnabled: false }
     open('network')

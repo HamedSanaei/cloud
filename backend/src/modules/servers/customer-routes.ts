@@ -220,6 +220,14 @@ export const registerCustomerServerRoutes: FastifyPluginAsync<{ ctx: AppContext 
     const user = requireUser(request), { id } = parse(params, request.params), server = await getServerForUser(db, user.id, id)
     return { data: await customerProvider(server).images(server.providerServerId!) }
   })
+  app.get('/servers/:id/backups', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async request => {
+    const user = requireUser(request), { id } = parse(params, request.params), server = await getServerForUser(db, user.id, id)
+    const block = managementBlock(server, false)
+    if (block) throw new ConflictError(managementConflict[block])
+    const manager = customerProvider(server)
+    if (!manager.backups) throw new ValidationError('مشاهدهٔ نسخه‌های پشتیبان برای این سرور پشتیبانی نمی‌شود.')
+    return { data: await manager.backups(server.providerServerId!) }
+  })
   app.get('/servers/:id/resize-options', async request => {
     const user = requireUser(request), { id } = parse(params, request.params), server = await getServerForUser(db, user.id, id)
     const manager = customerProvider(server)
