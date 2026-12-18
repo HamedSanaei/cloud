@@ -197,6 +197,7 @@ describe.skipIf(!dbAvailable)('AbanTether EUR and USD = USDT pricing with a loca
     ['timeout', new DOMException('fixture', 'TimeoutError'), 2],
     ['dns', Object.assign(new Error('fixture'), { code: 'ENOTFOUND' }), 2],
     ['policy', new OutboundError('policy'), 1],
+    ['redirect', new OutboundError('redirect'), 1],
   ])('handles transport failure %s without a new FX row', async (label, error, attempts) => {
     const outbound = vi.mocked(outboundFetch)
     outbound.mockRejectedValue(error)

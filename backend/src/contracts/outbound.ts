@@ -13,7 +13,7 @@ export interface OutboundRoute { enabled: boolean; profileId: string | null; fai
 export interface OutboundState { revision: string; profiles: ProxyProfile[]; routes: Partial<Record<OutboundIntegration, OutboundRoute>> }
 export type PublicProxyProfile = Omit<ProxyProfile, 'username' | 'password'> & { authenticated: boolean }
 export interface RouteReport { route: 'direct' | 'proxy' | 'direct-fallback' | 'blocked'; profileId: string | null }
-export type NetworkCategory = 'none' | 'policy' | 'configuration' | 'timeout' | 'authentication' | 'dns' | 'tls' | 'unreachable' | 'upstream'
+export type NetworkCategory = 'none' | 'policy' | 'configuration' | 'timeout' | 'authentication' | 'dns' | 'tls' | 'redirect' | 'unreachable' | 'upstream'
 export interface OutboundConsoleHealth extends RouteReport {
   category: NetworkCategory; latencyMs: number; checkedAt: string; revision: string
 }

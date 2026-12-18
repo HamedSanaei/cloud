@@ -4,6 +4,8 @@ import { approvedHetznerConsole, approvedTarget, approveSmtpTarget, errorCategor
 import { connectTargetTls, directDispatcher, openProxyTunnel, proxyDispatcher } from './transport.js'
 import { recordEvent } from '../system/events.js'
 
+const redirectStatuses = new Set([301, 302, 303, 307, 308])
+const maxApprovedRedirects = 2
 export const emptyOutboundState = (): OutboundState => ({ revision: 'initial', profiles: [], routes: {} })
 export class OutboundFailure extends OutboundError {
   constructor(error: unknown, readonly route: RouteReport) { super(errorCategory(error)) }
@@ -95,6 +97,8 @@ export class OutboundHttp {
     const event = (route: RouteReport, category: string, httpStatus?: number) => recordEvent('outbound.request', category === 'none' ? 'info' : 'warn', 'outbound', {
       integration, route: route.route, profileId: route.profileId, code: category, httpStatus, elapsedMs: Date.now() - started,
     })
+    const safeRead = ['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
+    const followApprovedRedirects = integration === 'abantether' && safeRead
     const dispatch = async (via?: ProxyProfile) => {
       const address = via ? (await withinDeadline(publicAddresses(via.host), signal))[0]!.address : ''
       signal.throwIfAborted()
@@ -106,7 +110,18 @@ export class OutboundHttp {
         if (state.revision === this.revision) this.pools.set(key, dispatcher)
         else void signal.addEventListener('abort', () => void dispatcher!.close().catch(() => undefined), { once: true })
       }
-      return fetch(url.href, { ...init, redirect: 'error', signal, dispatcher } as RequestInit)
+      let current = url
+      for (let hops = 0; ; hops++) {
+        signal.throwIfAborted()
+        const response = await fetch(current.href, { ...init, redirect: followApprovedRedirects ? 'manual' : 'error', signal, dispatcher } as RequestInit)
+        if (!followApprovedRedirects || !redirectStatuses.has(response.status)) return response
+        const location = response.headers.get('location')
+        await response.body?.cancel().catch(() => undefined)
+        if (!location || hops >= maxApprovedRedirects) throw new OutboundError('redirect')
+        let next: URL
+        try { next = new URL(location, current) } catch { throw new OutboundError('redirect') }
+        current = approvedTarget(integration, next)
+      }
     }
     try {
       const response = await dispatch(report.route === 'proxy' ? profile : undefined)
@@ -114,7 +129,6 @@ export class OutboundHttp {
       return { response, report, revision: state.revision }
     } catch (error) {
       // Never redispatch a mutation. Read fallback is explicit and uses the same total deadline.
-      const safeRead = ['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
       if (!requiresClosedRoute(integration) && !testProfile && report.route === 'proxy' && safeRead && state.routes[integration]?.failurePolicy === 'read-only-direct'
           && errorCategory(error) !== 'policy' && !signal.aborted) {
         const fallback = { route: 'direct-fallback' as const, profileId: profile!.id }

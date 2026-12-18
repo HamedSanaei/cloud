@@ -15,10 +15,10 @@ export async function withinDeadline<T>(work: Promise<T>, signal: AbortSignal): 
     })])
   } finally { signal.removeEventListener('abort', onAbort) }
 }
-// No suffix matching, configurable test URL, HTTP, redirect or nonstandard port.
-const hosts: Record<Exclude<HttpIntegration, 'google'>, string> = {
-  hetzner: 'api.hetzner.cloud', leaseweb: 'api.leaseweb.com', parsgreen: 'login.parsgreen.com',
-  tabapay: 'api.tabapay.ir', abantether: 'api.abantether.com',
+// No suffix matching, configurable test URL, HTTP, unapproved redirect or nonstandard port.
+const hosts: Record<Exclude<HttpIntegration, 'google'>, readonly string[]> = {
+  hetzner: ['api.hetzner.cloud'], leaseweb: ['api.leaseweb.com'], parsgreen: ['login.parsgreen.com'],
+  tabapay: ['api.tabapay.ir'], abantether: ['api.abantether.ir', 'api.abantether.com'],
 }
 export const googleTargets = {
   token: 'https://oauth2.googleapis.com/token',
@@ -30,7 +30,7 @@ export function approvedTarget(integration: HttpIntegration, input: string | URL
   let url: URL
   try { url = new URL(input) } catch { throw new OutboundError('policy') }
   if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash ||
-      (integration === 'google' ? !approvedGoogleTargets.has(url.href) : url.hostname !== hosts[integration])) throw new OutboundError('policy')
+      (integration === 'google' ? !approvedGoogleTargets.has(url.href) : !hosts[integration].includes(url.hostname))) throw new OutboundError('policy')
   return url
 }
 export function approveSmtpTarget(host: string, port: number, secure: boolean) {
@@ -60,7 +60,7 @@ export const testTargets: Record<Exclude<HttpIntegration, 'google'>, { url: stri
   leaseweb: { url: 'https://api.leaseweb.com/publicCloud/v1/regions', method: 'GET' },
   parsgreen: { url: 'https://login.parsgreen.com/Api/SendSMS.asmx', method: 'HEAD' },
   tabapay: { url: 'https://api.tabapay.ir', method: 'HEAD' },
-  abantether: { url: 'https://api.abantether.com/api/v1/manager/otc/ticker?coin=USDT', method: 'GET' },
+  abantether: { url: 'https://api.abantether.ir/api/v1/manager/otc/ticker?coin=USDT', method: 'GET' },
 }
 export function errorCategory(error: unknown): NetworkCategory {
   let current = error
@@ -74,6 +74,7 @@ export function errorCategory(error: unknown): NetworkCategory {
     if (e.name === 'TimeoutError' || e.name === 'AbortError' || /TIMEOUT|TIMEDOUT/.test(code)) return 'timeout'
     if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'dns'
     if (/CERT|TLS|SSL/.test(code)) return 'tls'
+    if (code === 'ERR_UNEXPECTED_REDIRECT' || /unexpected redirect/i.test(message) || /Unexpected server response: 30[12378]\b/.test(message)) return 'redirect'
     current = e.cause
   }
   return 'unreachable'

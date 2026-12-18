@@ -42,7 +42,7 @@ provider_base_cost (cents)
   `USDT → IRR` history; historical fiat `USD → IRR` rows are not used.
 - The public AbanTether `USDTIRT.buy_price` quote is in **toman** and is multiplied
   by **10** to obtain rials. Decimal scaling preserves sub-cent provider prices.
-- `USDT_RATE_API_BASE_URL` defaults to `https://api.abantether.com`;
+- `USDT_RATE_API_BASE_URL` defaults to `https://api.abantether.ir`;
   `USDT_RATE_MAX_AGE_SECONDS` defaults to **300**. No exchange API key is needed.
   An expired/missing quote is refreshed once per process/database concurrently.
   Missing, inactive, zero or unavailable market data refuses dollar pricing

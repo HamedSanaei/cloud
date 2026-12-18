@@ -94,7 +94,7 @@ const envSchema = z.object({
   CATALOG_MAX_AGE_MINUTES: z.coerce.number().int().min(0).default(1440),
 
   // Public USDT/IRT quote; USD retail pricing is pegged 1:1 to USDT.
-  USDT_RATE_API_BASE_URL: z.string().url().default('https://api.abantether.com'),
+  USDT_RATE_API_BASE_URL: z.string().url().default('https://api.abantether.ir'),
   USDT_RATE_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(300),
 
   // Renewal job horizon (days ahead to look for due subscriptions).

@@ -57,12 +57,46 @@ describe('outbound routing and safety', () => {
       expect(policy.publicAddresses).not.toHaveBeenCalled()
       const init = vi.mocked(fetch).mock.calls[0]![1] as RequestInit & { dispatcher?: unknown }
       expect(init.dispatcher).toBeTruthy()
-      expect(init.redirect).toBe('error')
+      expect(init.redirect).toBe('manual')
+      expect(policy.testTargets.abantether.url).toBe('https://api.abantether.ir/api/v1/manager/otc/ticker?coin=USDT')
+      expect(config.loadConfig({ NODE_ENV: 'test', AUTH_SECRET: 'fixture-existing-app-secret' }).USDT_RATE_API_BASE_URL).toBe('https://api.abantether.ir')
       await expect(c.request('abantether', policy.testTargets.abantether.url, {}, id)).rejects.toMatchObject({ category: 'policy' })
       expect(fetch).toHaveBeenCalledOnce()
       expect(routeInput.safeParse({ revision: state.revision, integration: 'abantether', ...state.routes.abantether, confirm: true }).success).toBe(false)
       expect(testInput.safeParse({ revision: state.revision, integration: 'abantether', profileId: id, confirm: true }).success).toBe(false)
     } finally { vi.unstubAllEnvs() }
+  })
+  it('follows approved AbanTether redirects only between allowlisted HTTPS hosts and blocks unsafe or looping redirects', async () => {
+    const c = client()
+    const legacy = 'https://api.abantether.com/api/v1/manager/otc/ticker?coin=EUR'
+    const canonical = 'https://api.abantether.ir/api/v1/manager/otc/ticker?coin=EUR'
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: canonical } }))
+      .mockResolvedValueOnce(Response.json({ data: { markets: { EURIRT: { symbol: 'EUR', active: true, buy_price: '314000' } } } }))
+    const ok = await c.request('abantether', legacy)
+    expect(ok.report).toEqual({ route: 'direct', profileId: null })
+    expect(ok.response.status).toBe(200)
+    expect(vi.mocked(fetch).mock.calls.map(([target]) => target)).toEqual([legacy, canonical])
+
+    for (const unsafe of ['https://evil.example.test/ticker', 'http://api.abantether.ir/ticker', 'http://169.254.169.254/latest/meta-data', 'https://api.hetzner.cloud/v1/locations']) {
+      vi.mocked(fetch).mockReset().mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: unsafe } }))
+      await expect(c.request('abantether', legacy)).rejects.toMatchObject({ category: 'policy' })
+      expect(fetch).toHaveBeenCalledOnce()
+    }
+
+    vi.mocked(fetch).mockReset().mockResolvedValueOnce(new Response(null, { status: 302 }))
+    await expect(c.request('abantether', legacy)).rejects.toMatchObject({ category: 'redirect' })
+    expect(fetch).toHaveBeenCalledOnce()
+
+    vi.mocked(fetch).mockReset().mockImplementation(async target => new Response(null, { status: 301, headers: { location: target === legacy ? canonical : legacy } }))
+    await expect(c.request('abantether', legacy)).rejects.toMatchObject({ category: 'redirect' })
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+  it('categorizes rejected fetch redirects as redirect instead of unreachable', async () => {
+    const redirectError = Object.assign(new TypeError('fetch failed'), { cause: new Error('unexpected redirect') })
+    expect(policy.errorCategory(redirectError)).toBe('redirect')
+    vi.mocked(fetch).mockRejectedValueOnce(redirectError)
+    await expect(client().request('hetzner', url)).rejects.toMatchObject({ category: 'redirect', route: { route: 'proxy' } })
   })
   it('blocks a required route whose profile is disabled instead of leaking direct traffic', async () => {
     state.profiles[0]!.enabled = false
@@ -129,6 +163,9 @@ describe('outbound security boundary', () => {
   })
   it('binds every integration to its own fixed HTTPS authority', () => {
     for (const [id, target] of Object.entries(policy.testTargets)) expect(policy.approvedTarget(id as HttpIntegration, target.url).protocol).toBe('https:')
+    expect(policy.approvedTarget('abantether', 'https://api.abantether.ir/api/v1/manager/otc/ticker?coin=EUR').hostname).toBe('api.abantether.ir')
+    expect(policy.approvedTarget('abantether', 'https://api.abantether.com/api/v1/manager/otc/ticker?coin=EUR').hostname).toBe('api.abantether.com')
+    expect(() => policy.approvedTarget('abantether', 'https://evil.abantether.ir/')).toThrow()
     expect(policy.publicAddress('8.8.8.8')).toBe(true)
   })
   it('allowlists the exact OAuth endpoints and only the verified Resend SMTP destinations', () => {

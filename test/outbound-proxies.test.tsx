@@ -34,9 +34,12 @@ function integration(name: string) { return within(screen.getByRole('heading', {
 
 describe('admin outbound panel', () => {
   it('offers only direct connection testing for AbanTether, with no proxy controls', async () => {
+    const aban = data.integrations.find(item => item.id === 'abantether')!
+    aban.lastTest = { integration: 'abantether', ok: false, reachable: false, route: 'direct', profileId: null, category: 'redirect', latencyMs: 12, testedAt: '2026-12-18T15:00:00Z', lastSuccessAt: null, revision: 'initial' }
     await ready()
     const card = integration('آبان‌تتر (نرخ ارز)')
     expect(card.getByText(/همیشه مستقیم/)).toBeTruthy()
+    expect(card.getByText(/تغییر مسیر غیرمجاز \(Redirect\)/)).toBeTruthy()
     expect(card.queryByRole('combobox')).toBeNull()
     expect(card.queryByRole('button', { name: /ذخیره/ })).toBeNull()
     expect(card.getByRole('button', { name: 'آزمون اتصال آبان‌تتر (نرخ ارز)' })).toBeTruthy()

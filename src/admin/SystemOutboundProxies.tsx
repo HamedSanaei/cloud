@@ -5,12 +5,12 @@ import { Input, Select, Toggle } from '../components/ui/FormControls'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { apiGet, apiPost } from '../lib/apiClient'
 import { useSensitive } from './SystemSettings'
-import { requiresClosedRoute, type OutboundIntegration, type OutboundStatus, type OutboundTestResult, type PublicProxyProfile, type ProxyType, type OutboundRoute } from '../../backend/src/contracts/outbound'
+import { requiresClosedRoute, type NetworkCategory, type OutboundIntegration, type OutboundStatus, type OutboundTestResult, type PublicProxyProfile, type ProxyType, type OutboundRoute } from '../../backend/src/contracts/outbound'
 import './outbound-proxies.css'
 
 const base = '/admin/settings/outbound'
 const names: Record<OutboundIntegration, string> = { hetzner: 'هتزنر', leaseweb: 'لیزوب', google: 'ورود با گوگل', smtp: 'ایمیل (Resend SMTP)', parsgreen: 'پارس‌گرین (پیامک)', tabapay: 'تاباپی (پرداخت)', abantether: 'آبان‌تتر (نرخ ارز)' }
-const categories = { none: 'موفق', policy: 'مقصد غیرمجاز', configuration: 'تنظیمات ناقص یا پراکسی غیرفعال', timeout: 'پایان مهلت اتصال', authentication: 'نیازمند بررسی اعتبارنامهٔ سرویس', dns: 'خطای یافتن نشانی میزبان', tls: 'خطای اعتبار گواهی TLS', unreachable: 'اتصال برقرار نشد', upstream: 'پاسخ ناموفق سرویس' }
+const categories: Record<NetworkCategory, string> = { none: 'موفق', policy: 'مقصد غیرمجاز', configuration: 'تنظیمات ناقص یا پراکسی غیرفعال', timeout: 'پایان مهلت اتصال', authentication: 'نیازمند بررسی اعتبارنامهٔ سرویس', dns: 'خطای یافتن نشانی میزبان', tls: 'خطای اعتبار گواهی TLS', redirect: 'تغییر مسیر غیرمجاز (Redirect)', unreachable: 'اتصال برقرار نشد', upstream: 'پاسخ ناموفق سرویس' }
 const routeNames = { direct: 'مستقیم', proxy: 'پراکسی', 'direct-fallback': 'بازگشت مجاز به مسیر مستقیم', blocked: 'مسدود؛ پراکسی در دسترس نیست' }
 const blank = { id: '', name: '', type: 'socks5' as ProxyType, host: '', port: '1080', timeoutMs: '10000', enabled: false, username: '', password: '', clearCredentials: false }
 

@@ -245,7 +245,7 @@ describe.each(['http', 'https', 'socks5'] as const)('%s actual outbound transpor
   it('does not follow a redirect to metadata or repeat an ambiguously accepted Hetzner mutation', async () => {
     const client = configure(type)
     mode = 'redirect'
-    await expect(client.request('hetzner', 'https://api.hetzner.cloud/v1/locations')).rejects.toBeInstanceOf(policy.OutboundError)
+    await expect(client.request('hetzner', 'https://api.hetzner.cloud/v1/locations')).rejects.toMatchObject({ category: 'redirect' })
     expect(hosts.every(host => host === 'api.hetzner.cloud:443')).toBe(true)
     mode = 'drop'
     const provider = new HetznerClient('https://api.hetzner.cloud/v1', 'fixture-token', integrationFetcher('hetzner'))

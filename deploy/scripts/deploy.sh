@@ -320,6 +320,8 @@ ${platform_net_api}
       GOOGLE_CLIENT_ID: \${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: \${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: \${GOOGLE_REDIRECT_URI:-${PUBLIC_URL%/}/api/v1/auth/google/callback}
+      USDT_RATE_API_BASE_URL: \${USDT_RATE_API_BASE_URL:-https://api.abantether.ir}
+      USDT_RATE_MAX_AGE_SECONDS: \${USDT_RATE_MAX_AGE_SECONDS:-300}
       LOG_LEVEL: \${LOG_LEVEL:-info}
 ${provider_env_api}
 ${provider_mount_api}
@@ -363,6 +365,8 @@ ${platform_net_worker}
       AUTH_SECRET: \${AUTH_SECRET:?AUTH_SECRET must be set in ${COMPOSE_DIR}/.env}
       PLATFORM_API_URL: \${PLATFORM_API_URL:-}
       DATA_AUTHORITY: \${DATA_AUTHORITY:-auto}
+      USDT_RATE_API_BASE_URL: \${USDT_RATE_API_BASE_URL:-https://api.abantether.ir}
+      USDT_RATE_MAX_AGE_SECONDS: \${USDT_RATE_MAX_AGE_SECONDS:-300}
       LOG_LEVEL: \${LOG_LEVEL:-info}
 ${provider_env_worker}
 ${provider_mount_worker}
