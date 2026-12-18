@@ -1,6 +1,21 @@
 .public-container { width: min(1280px, calc(100% - 64px)); margin-inline: auto; }
-.legal-document { max-width: 760px; padding-block: clamp(32px, 6vw, 80px); display: grid; gap: 24px; line-height: 1.9; }
-.legal-document h2 { font-size: 1.125rem; }
+.legal-document { max-width: 860px; padding-block: clamp(24px, 5vw, 56px) clamp(48px, 7vw, 88px); display: grid; gap: 20px; line-height: 1.95; }
+.legal-document__header { display: grid; gap: 12px; }
+.legal-document__header h1 { font-size: clamp(1.65rem, 3.6vw, 2.35rem); line-height: 1.5; color: #0b223f; }
+.legal-document__lead { color: #475569; font-size: 1.02rem; }
+.legal-section, .legal-contact-card { background: #fff; border: 1px solid #d4dfeb; border-radius: 16px; padding: clamp(20px, 3vw, 28px); display: grid; gap: 12px; }
+.legal-section h2, .legal-contact-card h2 { font-size: 1.125rem; color: #0b223f; display: flex; align-items: center; gap: 8px; }
+.legal-section p { color: #334155; }
+.legal-section--abuse { background: #fff7f8; border-color: #f4b7c2; }
+.legal-section--abuse h2 { color: #9f1239; }
+.legal-list { margin: 0; padding-inline-start: 22px; display: grid; gap: 10px; color: #334155; }
+.legal-list li { line-height: 1.9; }
+.legal-contact-grid { margin: 4px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+.legal-contact-grid > div { padding: 14px 16px; border-radius: 12px; background: #f8fbff; border: 1px solid #e2ebf5; display: grid; gap: 6px; min-width: 0; }
+.legal-contact-grid__wide { grid-column: 1 / -1; }
+.legal-contact-grid dt { display: inline-flex; align-items: center; gap: 6px; font-size: 0.875rem; font-weight: 700; color: #475569; }
+.legal-contact-grid dd { margin: 0; font-size: 1rem; font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
+.legal-document__footer-note { color: #475569; font-size: 0.95rem; }
 :is(.legal-document, .auth-card-footer, .tariff-inquiry) a { color: #1f5bd0; text-decoration: underline; text-underline-offset: 3px; }
 .public-brand-mark { width: 36px; height: 36px; border-radius: 10px; background: #2869e8; display: inline-flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px; box-shadow: 0 8px 18px rgb(40 105 232 / 24%); }
 .public-brand-mark i { height: 4px; border-radius: 4px; background: white; display: block; }
@@ -91,6 +106,12 @@
 .landing-footer > .public-container { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 336px); column-gap: 40px; row-gap: 40px; align-items: start; }
 .public-logo.inverse { color: white; }
 .landing-footer p { color: #9fb1c5; margin-top: 18px; line-height: 1.9; max-width: 420px; }
+.landing-footer-contact { font-style: normal; margin-top: 16px; display: grid; gap: 8px; color: #c6d2df; font-size: 13.5px; line-height: 1.75; }
+.landing-footer-contact__item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.landing-footer-contact__item svg { color: #7db6ff; flex-shrink: 0; }
+.landing-footer-contact__item a { color: #e2eeff; text-decoration: underline; text-underline-offset: 3px; }
+.landing-footer-contact__item a:hover { color: white; }
+.landing-footer-contact__item a:focus-visible { outline-color: #93c5fd; }
 .landing-footer nav { display: flex; flex-wrap: wrap; gap: 18px 28px; justify-content: flex-start; color: #c6d2df; font-size: 14px; padding-top: 8px; }
 .landing-footer nav a:hover { color: white; }
 .landing-footer nav a:focus-visible { outline-color: #93c5fd; }
@@ -112,6 +133,8 @@
 @media (max-width: 720px) {
   .landing-footer > .public-container { row-gap: 28px; }
   .landing-footer p { margin-inline: auto; }
+  .landing-footer-contact { justify-items: center; }
+  .landing-footer-contact__item { justify-content: center; }
   .landing-footer nav { padding-top: 0; }
   .landing-footer-trust { justify-self: center; justify-content: center; }
 }
@@ -203,9 +226,10 @@
 .hetzner-page p{font-size:1.05rem;line-height:2}.hetzner-page article{padding:1.2rem;border:1px solid #d4dfeb;border-radius:1rem;background:#fff;color:#111827}
 .hetzner-page h2{margin-block:1.5rem}.hetzner-faq{display:grid;gap:1rem}.landing-tariffs th,.landing-tariffs td{font-size:.95rem}
 @media (max-width: 720px) {
-  .hetzner-page .landing-header { height: auto; }
-  .hetzner-page .landing-nav { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 64px; gap: 8px 12px; padding-block: 8px; }
+  .hetzner-page .landing-header, .legal-page .landing-header { height: auto; }
+  .hetzner-page .landing-nav, .legal-page .landing-nav { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 64px; gap: 8px 12px; padding-block: 8px; }
   .hetzner-nav { grid-column: 1 / -1; grid-row: 2; gap: 6px 12px; font-size: .95rem; }
+  .legal-contact-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
   .tariff-filters { width: 100%; align-items: stretch; }

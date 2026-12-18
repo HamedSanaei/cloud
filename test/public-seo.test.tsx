@@ -18,6 +18,15 @@ it('renders distinct crawlable Persian public pages with one H1 and visible guid
     expect(doc.querySelectorAll('main a[href^="#"]').length).toBeGreaterThan(0)
   }
   expect(home).toContain('href="/hetzner"')
+  expect(home).toContain('href="/terms"')
+  expect(home).toContain('href="/privacy"')
+  expect(home).toContain('href="/contact"')
+  expect(home).toContain('tel:+982128427477')
+  expect(home).toContain('021-28427477')
+  expect(home).toContain('mailto:info@parserver.ir')
+  expect(hetzner).toContain('href="/terms"')
+  expect(hetzner).toContain('href="/contact"')
+  expect(hetzner).toContain('021-28427477')
   expect(home).toContain('landing-page landing-home')
   expect(home).toContain('href="/kalameh/home.css"')
   expect(hetzner).not.toContain('landing-home')
@@ -45,12 +54,28 @@ it.each([
   expect(document.title).toBe(title)
 })
 
-it.each([['/terms', 'قوانین استفاده'], ['/privacy', 'حریم خصوصی']])('renders the document at %s for an anonymous visitor', (path, title) => {
+it.each([
+  ['/terms', 'قوانین و مقررات', 8],
+  ['/privacy', 'حریم خصوصی', 4],
+  ['/contact', 'تماس با ما', 2],
+])('renders the public document at %s for an anonymous visitor', (path, title, headingCount) => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 401 })))
   render(<MemoryRouter initialEntries={[path]}><AuthProvider><RootRoutes initialPath={path} /></AuthProvider></MemoryRouter>)
   expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy()
-  expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(3)
+  expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(headingCount)
   expect(document.title).toBe(`${title} | پارس سرور`)
+  expect(screen.getAllByRole('link', { name: '021-28427477' })[0].getAttribute('href')).toBe('tel:+982128427477')
+  expect(screen.getAllByRole('link', { name: 'info@parserver.ir' })[0].getAttribute('href')).toBe('mailto:info@parserver.ir')
+  if (path === '/terms') {
+    expect(document.body.textContent).toContain('ماده ۳۳ قانون تجارت الکترونیکی')
+    expect(document.body.textContent).toContain('ماده ۳۷ قانون تجارت الکترونیکی')
+    expect(document.body.textContent).toContain('پورت‌اسکن')
+    expect(document.body.textContent).toContain('بن دائم')
+  }
+  if (path === '/contact') {
+    expect(document.body.textContent).toContain('شبانه‌روزی')
+    expect(screen.getByRole('link', { name: 'ثبت و پیگیری تیکت پشتیبانی' }).getAttribute('href')).toBe('/tickets')
+  }
 })
 
 const intent = '/servers/create?offer=real-plan&period=monthly&location=hel1'

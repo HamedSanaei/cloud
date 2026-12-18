@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom'
 import { BRAND_NAME, BrandMark } from '../components/Brand'
 import { HomeTariffs } from '../components/HomeTariffs'
 import { useAuth } from '../auth/AuthContext'
+import { PUBLIC_LEGAL_LINKS } from '../public/contact'
+import { FooterContactDetails } from '../public/FooterContactDetails'
 
 const faqs = [
   ['سرور ارزان هتزنر کدام است؟', 'برای یافتن کم‌هزینه‌ترین پلن متناسب با منابع موردنیازتان، موقعیت دیتاسنتر و مبنای قیمت ساعتی یا ماهانه را مشخص کنید و «قیمت کم به زیاد» را انتخاب کنید. مقایسه بر اساس تعرفهٔ معتبر پلن‌های منتشرشدهٔ پارس سرور است.'],
@@ -47,6 +49,6 @@ export function HetznerPage({ initialTariffs }: { initialTariffs?: string }) {
         {faqs.map(([question, answer]) => <article key={question}><h3>{question}</h3><p>{answer}</p></article>)}
       </section>
     </main>
-    <footer className="landing-footer"><div className="public-container"><div className="landing-footer-brand"><Link className="public-logo inverse" to="/"><BrandMark /><strong>{BRAND_NAME}</strong></Link><p>مقایسهٔ منابع و قیمت؛ انتخاب با پیش‌فاکتور معتبر.</p></div><nav aria-label="پیوندهای خدمات"><Link to="/">صفحهٔ اصلی</Link><a href="#tariffs">خرید سرور هتزنر</a><Link to="/#iran-server">تعرفهٔ سرور ایران</Link></nav><div className="landing-footer-trust" aria-label="نمادهای اعتماد"><ParserverEnamadSeal /><ParserverTabaPaySeal /></div><small>© {BRAND_NAME} — تمامی حقوق محفوظ است.</small></div></footer>
+    <footer className="landing-footer"><div className="public-container"><div className="landing-footer-brand"><Link className="public-logo inverse" to="/"><BrandMark /><strong>{BRAND_NAME}</strong></Link><p>مقایسهٔ منابع و قیمت؛ انتخاب با پیش‌فاکتور معتبر.</p><FooterContactDetails /></div><nav aria-label="پیوندهای خدمات"><Link to="/">صفحهٔ اصلی</Link><a href="#tariffs">خرید سرور هتزنر</a><Link to="/#iran-server">تعرفهٔ سرور ایران</Link>{PUBLIC_LEGAL_LINKS.map((item) => <Link key={item.to} to={item.to}>{item.label}</Link>)}</nav><div className="landing-footer-trust" aria-label="نمادهای اعتماد"><ParserverEnamadSeal /><ParserverTabaPaySeal /></div><small>© {BRAND_NAME} — تمامی حقوق محفوظ است.</small></div></footer>
   </div>
 }

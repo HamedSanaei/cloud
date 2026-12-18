@@ -6,6 +6,8 @@ import { BRAND_NAME, BrandMark } from '../components/Brand'
 import { ParserverEnamadSeal } from '../components/ParserverEnamadSeal'
 import { ParserverTabaPaySeal } from '../components/ParserverTabaPaySeal'
 import { HomeTariffs } from '../components/HomeTariffs'
+import { PUBLIC_LEGAL_LINKS } from '../public/contact'
+import { FooterContactDetails } from '../public/FooterContactDetails'
 
 const HETZNER_ACCOUNT_URL = 'https://pluspremium.ir/'
 const kalamehVersion = import.meta.env.VITE_KALAMEH_VERSION
@@ -134,6 +136,7 @@ export function LandingPage({ initialTariffs }: { initialTariffs?: string } = {}
           <div className="landing-footer-brand">
             <Link className="public-logo inverse" to="/"><BrandMark /><strong>{BRAND_NAME}</strong></Link>
             <p>پنل فارسی مدیریت زیرساخت و میزبانی ابری.</p>
+            <FooterContactDetails />
           </div>
           <nav aria-label={`خدمات ${BRAND_NAME}`}>
             <a href="#iran-server">سرور ایران</a>
@@ -141,6 +144,7 @@ export function LandingPage({ initialTariffs }: { initialTariffs?: string } = {}
             <a href="#hourly">سرور ساعتی و ماهانه</a>
             <a href="#tariffs">تعرفه‌ها</a>
             <a href={HETZNER_ACCOUNT_URL} rel="sponsored">خرید اکانت هتزنر</a>
+            {PUBLIC_LEGAL_LINKS.map((item) => <Link key={item.to} to={item.to}>{item.label}</Link>)}
           </nav>
           <div className="landing-footer-trust" aria-label="نمادهای اعتماد">
             <ParserverEnamadSeal />
