@@ -10,6 +10,7 @@ import { EmailSpamHint } from '../components/EmailSpamHint'
 import { ApiError } from '../lib/apiClient'
 import { toFaDigits } from '../lib/format'
 import { readSmsCode } from '../lib/webOtp'
+import { BUSINESS_CONTACT } from '../public/contact'
 import {
   getGoogleLoginUrl,
   resendChallenge,
@@ -48,7 +49,7 @@ function AuthBrandPanel() {
           </div>
         ))}
       </div>
-      <p className="auth-reassurance">امنیت بالا <span>•</span> پشتیبانی ۲۴ ساعته <span>•</span> پایداری سرویس</p>
+      <p className="auth-reassurance">امنیت بالا <span>•</span> پاسخگویی <bdi dir="rtl">{BUSINESS_CONTACT.supportHours}</bdi> <span>•</span> پایداری سرویس</p>
       <small>CLOUD CONTROL PANEL</small>
     </aside>
   )

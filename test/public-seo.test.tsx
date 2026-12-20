@@ -21,12 +21,13 @@ it('renders distinct crawlable Persian public pages with one H1 and visible guid
   expect(home).toContain('href="/terms"')
   expect(home).toContain('href="/privacy"')
   expect(home).toContain('href="/contact"')
-  expect(home).toContain('tel:+982128427477')
-  expect(home).toContain('021-28427477')
-  expect(home).toContain('mailto:info@parserver.ir')
+  expect(home).toContain('tel:+989157320887')
+  expect(home).toContain('09157320887')
+  expect(home).toContain('mailto:hamedsan76@gmail.com')
+  expect(home).toContain('08:00 الی 14:00')
   expect(hetzner).toContain('href="/terms"')
   expect(hetzner).toContain('href="/contact"')
-  expect(hetzner).toContain('021-28427477')
+  expect(hetzner).toContain('09157320887')
   expect(home).toContain('landing-page landing-home')
   expect(home).toContain('href="/kalameh/home.css"')
   expect(hetzner).not.toContain('landing-home')
@@ -64,8 +65,9 @@ it.each([
   expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy()
   expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(headingCount)
   expect(document.title).toBe(`${title} | پارس سرور`)
-  expect(screen.getAllByRole('link', { name: '021-28427477' })[0].getAttribute('href')).toBe('tel:+982128427477')
-  expect(screen.getAllByRole('link', { name: 'info@parserver.ir' })[0].getAttribute('href')).toBe('mailto:info@parserver.ir')
+  expect(screen.getAllByRole('link', { name: '09157320887' })[0].getAttribute('href')).toBe('tel:+989157320887')
+  expect(screen.getAllByRole('link', { name: 'hamedsan76[at]gmail.com' })[0].getAttribute('href')).toBe('mailto:hamedsan76@gmail.com')
+  expect(document.body.textContent).toContain('08:00 الی 14:00')
   if (path === '/terms') {
     expect(document.body.textContent).toContain('ماده ۳۳ قانون تجارت الکترونیکی')
     expect(document.body.textContent).toContain('ماده ۳۷ قانون تجارت الکترونیکی')
@@ -73,7 +75,6 @@ it.each([
     expect(document.body.textContent).toContain('بن دائم')
   }
   if (path === '/contact') {
-    expect(document.body.textContent).toContain('شبانه‌روزی')
     expect(screen.getByRole('link', { name: 'ثبت و پیگیری تیکت پشتیبانی' }).getAttribute('href')).toBe('/tickets')
   }
 })

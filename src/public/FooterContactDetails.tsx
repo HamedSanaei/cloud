@@ -12,11 +12,12 @@ export function FooterContactDetails() {
       <div className="landing-footer-contact__item">
         <Mail size={15} aria-hidden="true" />
         <span>ایمیل:</span>
-        <a href={BUSINESS_CONTACT.emailHref}><bdi dir="ltr">{BUSINESS_CONTACT.email}</bdi></a>
+        <a href={BUSINESS_CONTACT.emailHref}><bdi dir="ltr">{BUSINESS_CONTACT.emailDisplay}</bdi></a>
       </div>
       <div className="landing-footer-contact__item">
         <Clock3 size={15} aria-hidden="true" />
-        <span>{BUSINESS_CONTACT.supportHours}</span>
+        <span>ساعت پاسخگویی:</span>
+        <bdi dir="rtl">{BUSINESS_CONTACT.supportHours}</bdi>
       </div>
       {BUSINESS_CONTACT.address && (
         <div className="landing-footer-contact__item">

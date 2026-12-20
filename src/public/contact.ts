@@ -1,12 +1,12 @@
 export const BUSINESS_CONTACT = {
   brandName: 'پارس سرور',
   domain: 'parserver.ir',
-  phoneDisplay: '021-28427477',
-  phoneRaw: '02128427477',
-  phoneHref: 'tel:+982128427477',
-  email: 'info@parserver.ir',
-  emailHref: 'mailto:info@parserver.ir',
-  supportHours: 'پشتیبانی شبانه‌روزی (۲۴ ساعته در ۷ روز هفته)',
+  phoneDisplay: '09157320887',
+  phoneRaw: '09157320887',
+  phoneHref: 'tel:+989157320887',
+  emailDisplay: 'hamedsan76[at]gmail.com',
+  emailHref: 'mailto:hamedsan76@gmail.com',
+  supportHours: '08:00 الی 14:00',
   address: null as string | null,
   postalCode: null as string | null,
 } as const
